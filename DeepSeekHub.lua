@@ -2705,14 +2705,22 @@ local function managerArmyMovement(country)
 		local ranked = {}
 		for _, u in ipairs(ownUnits) do
 			if u.hp > 0 then
-				local wasGuard = DSHState.capitalGuard[u.model] == true
+				local atCap = u.id == capitalId
+				local moving = u.state ~= nil and not READY_STATES[u.state]
+				local tt = DSHUtil.getAttr(u.model, "targetTile")
+				local headingHome = tt ~= nil and tostring(tt) == capitalName
+				local prio = 3
+				if atCap and (not moving or headingHome) then prio = 0
+				elseif headingHome then prio = 1
+				elseif not moving then prio = 2
+				elseif atCap then prio = 4 end
 				local d = (u.tile.Position - capPos).Magnitude
-				if u.id == capitalId then d = -100 end
-				ranked[#ranked + 1] = { u = u, d = d, guard = wasGuard and 0 or 1 }
+				if atCap then d = -100 end
+				ranked[#ranked + 1] = { u = u, d = d, prio = prio }
 			end
 		end
 		table.sort(ranked, function(a, b)
-			if a.guard ~= b.guard then return a.guard < b.guard end
+			if a.prio ~= b.prio then return a.prio < b.prio end
 			if a.d ~= b.d then return a.d < b.d end
 			return tostring(a.u.model.Name) < tostring(b.u.model.Name)
 		end)
