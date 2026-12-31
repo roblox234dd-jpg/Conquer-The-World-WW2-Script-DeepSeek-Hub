@@ -93,13 +93,13 @@ function DeepSeekGuiParent()
 		if type(gethui) == "function" then return gethui() end
 		return nil
 	end)
-	if okH and hui then return hui end
+	if okH and typeof(hui) == "Instance" then return hui end
 	local okC, cg = pcall(function() return game:GetService("CoreGui") end)
-	if okC and cg then return cg end
+	if okC and typeof(cg) == "Instance" then return cg end
 	local lp = Players.LocalPlayer
 	if lp then
 		local pg = lp:FindFirstChild("PlayerGui")
-		if pg then return pg end
+		if pg and typeof(pg) == "Instance" then return pg end
 	end
 	return nil
 end
@@ -159,10 +159,16 @@ function DeepSeekHideBoot()
 	end)
 end
 
+function DeepSeekTouchOnly()
+	local okP, pref = pcall(function() return UserInputService.PreferredInput end)
+	if okP and pref == Enum.PreferredInput.Touch then return true end
+	return UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+end
+
 function DeepSeekViewportSize()
 	local okC, cam = pcall(function() return workspace.CurrentCamera end)
 	if okC and cam and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0 then return cam.ViewportSize end
-	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then return Vector2.new(720, 1280) end
+	if DeepSeekTouchOnly() then return Vector2.new(720, 1280) end
 	return Vector2.new(1280, 720)
 end
 
@@ -5186,7 +5192,7 @@ local function getIconAsset(name)
 	local url = ""
 	local b64 = ICON_DATA[name]
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
-	local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local touchOnly = DeepSeekTouchOnly()
 	if b64 and assetFn and type(writefile) == "function" and not touchOnly then
 		local data = nil
 		local function payload()
@@ -5332,7 +5338,7 @@ local function buildGUI()
 	table.clear(presetCardRefreshers)
 
 	local viewport = DeepSeekViewportSize()
-	local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local touchOnly = DeepSeekTouchOnly()
 	local compact = touchOnly or viewport.X < 700 or viewport.Y < 480
 	local function layoutSize(vp)
 		local c = touchOnly or vp.X < 700 or vp.Y < 480
