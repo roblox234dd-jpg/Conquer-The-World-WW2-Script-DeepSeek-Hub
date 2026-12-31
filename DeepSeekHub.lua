@@ -505,6 +505,7 @@ local BotStatus = {
 	staging = "",
 	warPlan = "",
 	userWars = "",
+	capital = "",
 	actions = 0,
 	startedAt = os.time(),
 }
@@ -532,7 +533,7 @@ end
 
  function DSHUtil.publishStatus()
 	local text = string.format(
-		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s",
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
 		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
 		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
@@ -545,7 +546,8 @@ end
 		((BotStatus.embark and BotStatus.embark ~= "") and (" | embark=" .. BotStatus.embark) or ""),
 		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "") and (" | target=" .. Config.TargetCountry) or ""),
 		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or ""),
-		(BotStatus.userWars ~= "" and (" | yourWar=" .. BotStatus.userWars) or "")
+		(BotStatus.userWars ~= "" and (" | yourWar=" .. BotStatus.userWars) or ""),
+		(BotStatus.capital ~= "" and (" | cap=" .. BotStatus.capital) or "")
 	)
 	local ok, existing = pcall(function() return Workspace:FindFirstChild("AutoGameDebug") end)
 	local sv = ok and existing or nil
@@ -2727,7 +2729,7 @@ local function managerArmyMovement(country)
 		local pickedCap = {}
 		for k = 1, math.min(wantCap, #ranked) do pickedCap[ranked[k].u.model] = true end
 		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = pickedCap[u.model] == true or nil end
-		BotStatus.capital = capitalName and ("guard:" .. tostring(wantCap)) or ""
+		BotStatus.capital = (capitalName or "?") .. ":" .. tostring(wantCap) .. ":" .. tostring(#ownUnits)
 	else
 		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = nil end
 		BotStatus.capital = ""
