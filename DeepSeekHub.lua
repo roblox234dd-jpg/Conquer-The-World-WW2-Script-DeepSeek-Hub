@@ -222,7 +222,7 @@ local function now()
 	return Workspace:GetServerTimeNow()
 end
 
-local lastCall = {}
+local lastCall = { diplo = { botDeclaredAt = {}, userStartedWars = {}, pendingAllianceRequests = {}, lastAllies = {}, botAllianceAskedAt = {} } }
 local function canCall(key, interval)
 	local t = os.clock()
 	local prev = lastCall[key]
@@ -387,9 +387,15 @@ local function loadConfig()
 	if not ok or type(data) ~= "string" then return false end
 	local ok2, tbl = pcall(function() return HttpService:JSONDecode(data) end)
 	if ok2 and type(tbl) == "table" then
+		local hadRespect = type(tbl.RespectManualDiplomacy) == "boolean"
 		for k, v in pairs(tbl) do
 			if Config[k] ~= nil then Config[k] = v end
 		end
+		if not hadRespect then
+			Config.AutoAcceptAlliance = false
+			Config.RespectManualDiplomacy = true
+		end
+		if type(Config.AllianceBlocklist) ~= "table" then Config.AllianceBlocklist = {} end
 		for _, fn in pairs(controlRegistry) do pcall(fn) end
 		return true
 	end
@@ -1583,6 +1589,14 @@ local function getTargetCountry(country)
 	return obj, name
 end
 
+local function explicitTargetIsFriendly(country)
+	local raw = Config.TargetCountry
+	if type(raw) ~= "string" or raw == "" or raw == "Auto" then return false end
+	local obj = countryByName[raw]
+	if not obj or obj == country then return false end
+	return isFriendlyName(country, raw)
+end
+
 pickWarTarget = function(country)
 	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
 	local border = getBorderCountries(country)
@@ -1622,6 +1636,10 @@ getPrepareTarget = function(country)
 		return getTargetCountry(country)
 	end
 	local explicit, explicitName = getTargetCountry(country)
+	if not explicit and explicitTargetIsFriendly(country) then
+		prepareTargetCache.t = os.clock(); prepareTargetCache.country = country; prepareTargetCache.obj = nil; prepareTargetCache.name = nil
+		return nil, nil
+	end
 	local cached = prepareTargetCache.obj
 	if prepareTargetCache.country == country and cached and cached.Parent
 		and getAttr(cached, "isDead") ~= true and (getAttr(cached, "tileCount", 0) or 0) > 0
@@ -1683,11 +1701,6 @@ local function isPlannedWarTarget(country, name)
 	return justifications[name] ~= nil
 end
 
-local botDeclaredAt = {}
-local userStartedWars = {}
-local pendingAllianceRequests = {}
-local lastAllies = {}
-local botAllianceAskedAt = {}
 
 local function allianceBlocked(name)
 	if Config.RespectManualDiplomacy == false then return false end
@@ -1704,13 +1717,13 @@ local function blockAlliance(name)
 end
 
 local function isUserStartedWar(name)
-	return Config.RespectManualDiplomacy ~= false and userStartedWars[name] == true
+	return Config.RespectManualDiplomacy ~= false and lastCall.diplo.userStartedWars[name] == true
 end
 
 local function hasActiveUserWar(country)
 	if Config.RespectManualDiplomacy == false or not country then return false end
 	local enemies = getDiplomacySets(country)
-	for name in pairs(userStartedWars) do
+	for name in pairs(lastCall.diplo.userStartedWars) do
 		if enemies[name] then return true end
 	end
 	return false
@@ -1832,16 +1845,16 @@ end
 local function managerDiplomacy(country)
 	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
 	local nowClock = os.clock()
-	for name, t in pairs(botDeclaredAt) do
-		if not enemies[name] and (nowClock - t) > 10 then botDeclaredAt[name] = nil end
+	for name, t in pairs(lastCall.diplo.botDeclaredAt) do
+		if not enemies[name] and (nowClock - t) > 10 then lastCall.diplo.botDeclaredAt[name] = nil end
 	end
-	for name in pairs(userStartedWars) do
-		if not enemies[name] then userStartedWars[name] = nil end
+	for name in pairs(lastCall.diplo.userStartedWars) do
+		if not enemies[name] then lastCall.diplo.userStartedWars[name] = nil end
 	end
 	for name in pairs(enemies) do
-		if not botDeclaredAt[name] then userStartedWars[name] = true end
+		if not lastCall.diplo.botDeclaredAt[name] then lastCall.diplo.userStartedWars[name] = true end
 	end
-	for name in pairs(lastAllies) do
+	for name in pairs(lastCall.diplo.lastAllies) do
 		if not allies[name] then
 			local obj = countryByName[name]
 			if obj and getAttr(obj, "isDead") ~= true and not enemies[name] and not puppets[name]
@@ -1850,8 +1863,8 @@ local function managerDiplomacy(country)
 			end
 		end
 	end
-	table.clear(lastAllies)
-	for name in pairs(allies) do lastAllies[name] = true end
+	table.clear(lastCall.diplo.lastAllies)
+	for name in pairs(allies) do lastCall.diplo.lastAllies[name] = true end
 	local pp = getAttr(country, "politicalPower", 0) or 0
 	local money = getAttr(country, "money", 0) or 0
 	local stability, stabilityTarget, tension, oppSupport, foreignOps = stabilityInfo(country)
@@ -1886,7 +1899,7 @@ local function managerDiplomacy(country)
 					end
 					if ready then
 						local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
-						if ok then botDeclaredAt[name] = os.clock(); userStartedWars[name] = nil; markAction() end
+						if ok then lastCall.diplo.botDeclaredAt[name] = os.clock(); lastCall.diplo.userStartedWars[name] = nil; markAction() end
 					end
 				end
 			end
@@ -1901,7 +1914,7 @@ local function managerDiplomacy(country)
 	if chosenTarget and not enemies[chosenName] and not justifications[chosenName] then
 		justifyTarget = chosenTarget
 	elseif not chosenTarget then
-		if #enemyNames(country) < maxWars and activeJustifications < maxJust then
+		if not explicitTargetIsFriendly(country) and #enemyNames(country) < maxWars and activeJustifications < maxJust then
 			justifyTarget = getPrepareTarget(country) or pickWarTarget(country)
 		end
 	end
@@ -1942,10 +1955,10 @@ local function managerDiplomacy(country)
 			if v:IsA("ObjectValue") then
 				local name = v.Name
 				currentReq[name] = true
-				local rec = pendingAllianceRequests[name]
+				local rec = lastCall.diplo.pendingAllianceRequests[name]
 				if not rec then
 					rec = { accepted = false, seenAt = os.clock() }
-					pendingAllianceRequests[name] = rec
+					lastCall.diplo.pendingAllianceRequests[name] = rec
 				end
 				if Config.AutoAcceptAlliance ~= false and not rec.accepted then
 					local requester = v.Value or countryByName[name]
@@ -1958,7 +1971,7 @@ local function managerDiplomacy(country)
 			end
 		end
 	end
-	for name, rec in pairs(pendingAllianceRequests) do
+	for name, rec in pairs(lastCall.diplo.pendingAllianceRequests) do
 		if not currentReq[name] then
 			if not rec.accepted then
 				local enemiesNow, alliesNow = getDiplomacySets(country)
@@ -1967,7 +1980,7 @@ local function managerDiplomacy(country)
 					if obj and getAttr(obj, "isDead") ~= true then blockAlliance(name) end
 				end
 			end
-			pendingAllianceRequests[name] = nil
+			lastCall.diplo.pendingAllianceRequests[name] = nil
 		end
 	end
 
@@ -1981,8 +1994,8 @@ local function managerDiplomacy(country)
 				if name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
 					and not justifications[name] and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
 					and not isFriendlyName(country, name) and not isPlannedWarTarget(country, name)
-					and not allianceBlocked(name) and pendingAllianceRequests[name] == nil
-					and not (botAllianceAskedAt[name] and (os.clock() - botAllianceAskedAt[name]) < 300) then
+					and not allianceBlocked(name) and lastCall.diplo.pendingAllianceRequests[name] == nil
+					and not (lastCall.diplo.botAllianceAskedAt[name] and (os.clock() - lastCall.diplo.botAllianceAskedAt[name]) < 300) then
 					local otherGov = getChild(obj, "Government")
 					if getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
 				end
@@ -1991,7 +2004,7 @@ local function managerDiplomacy(country)
 			local target = candidates[1]
 			if target and canCall("allyTry_" .. target.Name, 45) then
 				local ok = invoke(DiplomacyRemotes.TryRequestAlliance, target)
-				if ok then botAllianceAskedAt[target.Name] = os.clock() end
+				if ok then lastCall.diplo.botAllianceAskedAt[target.Name] = os.clock() end
 			end
 		end
 	end
@@ -2046,12 +2059,8 @@ local function managerDiplomacy(country)
 			end
 		end
 	end
-	local explicitTarget = Config.TargetCountry
-	if type(explicitTarget) == "string" and explicitTarget ~= "" and explicitTarget ~= "Auto" then
-		local eo = countryByName[explicitTarget]
-		if eo and isFriendlyName(country, explicitTarget) then
-			BotStatus.note = explicitTarget .. " is our ally - cancel the alliance or pick another target"
-		end
+	if explicitTargetIsFriendly(country) then
+		BotStatus.note = Config.TargetCountry .. " is our ally - cancel the alliance or pick another target"
 	end
 end
 
@@ -2384,9 +2393,8 @@ local lastOrderTarget = setmetatable({}, { __mode = "k" })
 local pendingOrder = setmetatable({}, { __mode = "k" })
 local unitWarTarget = setmetatable({}, { __mode = "k" })
 local unitReserve = setmetatable({}, { __mode = "k" })
-local unitStage = setmetatable({}, { __mode = "k" })
 local guardGoal = setmetatable({}, { __mode = "k" })
-local guardFrontCache = { t = -1000, key = nil, ids = {} }
+local guardFrontCache = { t = -1000, key = nil, ids = {}, unitStage = setmetatable({}, { __mode = "k" }) }
 local guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
 local embarkGoal = setmetatable({}, { __mode = "k" })
 local defendGoal = setmetatable({}, { __mode = "k" })
@@ -3034,7 +3042,7 @@ local function managerArmyMovement(country)
 		end
 		local cand = {}
 		for _, u in ipairs(ownUnits) do
-			local wasStage = unitStage[u.model] == true
+			local wasStage = guardFrontCache.unitStage[u.model] == true
 			local onStage = stagePostSet ~= nil and stagePostSet[u.id] == true
 			local d = stageDistTmp[u.id] or 1e9
 			local prio = 1
@@ -3048,8 +3056,8 @@ local function managerArmyMovement(country)
 			if a.d ~= b.d then return a.d < b.d end
 			return tostring(a.model.Name) < tostring(b.model.Name)
 		end)
-		table.clear(unitStage)
-		for k = 1, math.min(stageCount, #cand) do unitStage[cand[k].model] = true end
+		table.clear(guardFrontCache.unitStage)
+		for k = 1, math.min(stageCount, #cand) do guardFrontCache.unitStage[cand[k].model] = true end
 		table.clear(unitReserve)
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
@@ -3297,7 +3305,7 @@ local function managerArmyMovement(country)
 			end
 		end
 		if not atWar then
-			if unitStage[unit] then
+			if guardFrontCache.unitStage[unit] then
 				if stagePostSet then
 					if stagePostSet[i] then return nil end
 					local step = stepToField(i, stageFree, stageDist, -1)
@@ -4525,7 +4533,7 @@ local function setupEventHandlers()
 			end)
 			if me and requester and allianceRequestAllowed(me, requester) then
 				local rname = requester.Name
-				if rname and pendingAllianceRequests[rname] then pendingAllianceRequests[rname].accepted = true end
+				if rname and lastCall.diplo.pendingAllianceRequests[rname] then lastCall.diplo.pendingAllianceRequests[rname].accepted = true end
 				fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
 				markAction()
 			end
@@ -4600,7 +4608,7 @@ local function setupEventHandlers()
 		DiplomacyRemotes.AllianceCallToWar.OnClientEvent:Connect(function(ally, target)
 			if target and target.Parent == Countries and getAttr(target, "isDead") ~= true then
 				local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
-				if ok then botDeclaredAt[target.Name] = os.clock(); userStartedWars[target.Name] = nil end
+				if ok then lastCall.diplo.botDeclaredAt[target.Name] = os.clock(); lastCall.diplo.userStartedWars[target.Name] = nil end
 				markAction()
 			end
 		end)
@@ -4643,18 +4651,18 @@ local ICON_DATA = {
 -- Icons — Lucide (https://lucide.dev), ISC License (free for any use)
 -- 24x24 white PNGs embedded as base64 and materialized via getcustomasset.
 -- ============================================================================
-local ICON_FALLBACK = {
+ICON_DATA.fallback = {
 	zap = "A", ["sliders-horizontal"] = "G", factory = "E", swords = "M", handshake = "D",
 	["settings-2"] = "C", info = "i", flag = "C", ["circle-dollar-sign"] = "$", crown = "P",
 	shield = "D", users = "U", save = "S", ["folder-open"] = "L", ["rotate-ccw"] = "R",
 	scale = "C", flame = "F", coins = "M", minus = "–", x = "×",
 }
 
-local iconAssetCache = {}
+ICON_DATA.assetCache = {}
 
-local B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local B64_LOOKUP = {}
-for i = 1, #B64_ALPHABET do B64_LOOKUP[B64_ALPHABET:sub(i, i)] = i - 1 end
+ICON_DATA.b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+ICON_DATA.b64Lookup = {}
+for i = 1, #ICON_DATA.b64Alphabet do ICON_DATA.b64Lookup[ICON_DATA.b64Alphabet:sub(i, i)] = i - 1 end
 
 local function decodeBase64(b64)
 	local out = {}
@@ -4662,7 +4670,7 @@ local function decodeBase64(b64)
 	for i = 1, #b64 do
 		local ch = b64:sub(i, i)
 		if ch == "=" then break end
-		local v = B64_LOOKUP[ch]
+		local v = ICON_DATA.b64Lookup[ch]
 		if v then
 			acc = acc * 64 + v
 			bits += 6
@@ -4678,7 +4686,7 @@ local function decodeBase64(b64)
 end
 
 local function getIconAsset(name)
-	if iconAssetCache[name] ~= nil then return iconAssetCache[name] end
+	if ICON_DATA.assetCache[name] ~= nil then return ICON_DATA.assetCache[name] end
 	local url = ""
 	local b64 = ICON_DATA[name]
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
@@ -4705,7 +4713,7 @@ local function getIconAsset(name)
 			if ok and type(res) == "string" and res ~= "" then url = res; break end
 		end
 	end
-	iconAssetCache[name] = url
+	ICON_DATA.assetCache[name] = url
 	return url
 end
 
@@ -4730,7 +4738,7 @@ local function makeIcon(parent, name, size, color, zIndex)
 	else
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = "Fallback"
-		lbl.Text = ICON_FALLBACK[name] or "•"
+		lbl.Text = ICON_DATA.fallback[name] or "•"
 		lbl.TextColor3 = color
 		lbl.Font = Enum.Font.GothamBold
 		lbl.TextSize = math.max(9, math.floor(size * 0.8))
@@ -4781,10 +4789,12 @@ local function pickFont(name, fallback)
 	if ok and font then return font end
 	return fallback
 end
-local FONT_BOLD = pickFont("BuilderSansBold", Enum.Font.GothamBold)
-local FONT_SEMI = pickFont("BuilderSansSemiBold", FONT_BOLD)
-local FONT_MED  = pickFont("BuilderSansMedium", Enum.Font.GothamMedium)
-local FONT_REG  = pickFont("BuilderSans", Enum.Font.Gotham)
+local FONTS = {
+	bold = pickFont("BuilderSansBold", Enum.Font.GothamBold),
+	semi = pickFont("BuilderSansSemiBold", Enum.Font.GothamBold),
+	med  = pickFont("BuilderSansMedium", Enum.Font.GothamMedium),
+	reg  = pickFont("BuilderSans", Enum.Font.Gotham),
+}
 
 local function makeCorner(parent, radius)
 	local c = Instance.new("UICorner")
@@ -4935,7 +4945,7 @@ local function buildGUI()
 	local brandTitle = Instance.new("TextLabel")
 	brandTitle.Text = "DeepSeek Hub"
 	brandTitle.TextColor3 = Theme.text
-	brandTitle.Font = FONT_BOLD
+	brandTitle.Font = FONTS.bold
 	brandTitle.TextSize = 14
 	brandTitle.TextXAlignment = Enum.TextXAlignment.Left
 	brandTitle.BackgroundTransparency = 1
@@ -4948,7 +4958,7 @@ local function buildGUI()
 	local brandSub = Instance.new("TextLabel")
 	brandSub.Text = "AutoGame  ·  V1"
 	brandSub.TextColor3 = Theme.muted
-	brandSub.Font = FONT_REG
+	brandSub.Font = FONTS.reg
 	brandSub.TextSize = 10
 	brandSub.TextXAlignment = Enum.TextXAlignment.Left
 	brandSub.BackgroundTransparency = 1
@@ -5008,7 +5018,7 @@ local function buildGUI()
 	local phaseLbl = Instance.new("TextLabel")
 	phaseLbl.Text = "Starting…"
 	phaseLbl.TextColor3 = Theme.text
-	phaseLbl.Font = FONT_SEMI
+	phaseLbl.Font = FONTS.semi
 	phaseLbl.TextSize = 12
 	phaseLbl.TextXAlignment = Enum.TextXAlignment.Left
 	phaseLbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5022,7 +5032,7 @@ local function buildGUI()
 	statusLabel = Instance.new("TextLabel")
 	statusLabel.Text = "—"
 	statusLabel.TextColor3 = Theme.subtext
-	statusLabel.Font = FONT_REG
+	statusLabel.Font = FONTS.reg
 	statusLabel.TextSize = 10
 	statusLabel.TextWrapped = true
 	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -5055,7 +5065,7 @@ local function buildGUI()
 	local pageTitle = Instance.new("TextLabel")
 	pageTitle.Text = "Automation"
 	pageTitle.TextColor3 = Theme.text
-	pageTitle.Font = FONT_BOLD
+	pageTitle.Font = FONTS.bold
 	pageTitle.TextSize = compact and 15 or 18
 	pageTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pageTitle.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5068,7 +5078,7 @@ local function buildGUI()
 	local pageDesc = Instance.new("TextLabel")
 	pageDesc.Text = "Presets and modules"
 	pageDesc.TextColor3 = Theme.subtext
-	pageDesc.Font = FONT_REG
+	pageDesc.Font = FONTS.reg
 	pageDesc.TextSize = compact and 10 or 11
 	pageDesc.TextXAlignment = Enum.TextXAlignment.Left
 	pageDesc.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5090,7 +5100,7 @@ local function buildGUI()
 	local grip = Instance.new("TextLabel")
 	grip.Text = "\u{2261}"
 	grip.TextColor3 = Theme.subtext
-	grip.Font = FONT_BOLD
+	grip.Font = FONTS.bold
 	grip.TextSize = compact and 16 or 15
 	grip.BackgroundTransparency = 1
 	grip.Size = UDim2.new(1, 0, 1, 0)
@@ -5203,7 +5213,7 @@ local function buildGUI()
 			local l = Instance.new("TextLabel")
 			l.Text = def.label
 			l.TextColor3 = Theme.muted
-			l.Font = FONT_SEMI
+			l.Font = FONTS.semi
 			l.TextSize = compact and 8 or 9
 			l.TextXAlignment = Enum.TextXAlignment.Left
 			l.BackgroundTransparency = 1
@@ -5215,7 +5225,7 @@ local function buildGUI()
 			local v = Instance.new("TextLabel")
 			v.Text = "—"
 			v.TextColor3 = Theme.text
-			v.Font = FONT_BOLD
+			v.Font = FONTS.bold
 			v.TextSize = compact and 14 or 17
 			v.TextXAlignment = Enum.TextXAlignment.Left
 			v.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5350,7 +5360,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = compact and tab.name or tab.label
 		lbl.TextColor3 = Theme.subtext
-		lbl.Font = FONT_MED
+		lbl.Font = FONTS.med
 		lbl.TextSize = compact and 10 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5402,7 +5412,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = string.upper(titleText)
 		lbl.TextColor3 = Theme.muted
-		lbl.Font = FONT_SEMI
+		lbl.Font = FONTS.semi
 		lbl.TextSize = compact and 9 or 10
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.BackgroundTransparency = 1
@@ -5436,7 +5446,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
-		lbl.Font = FONT_MED
+		lbl.Font = FONTS.med
 		lbl.TextSize = compact and 11 or 12
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5515,7 +5525,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
-		lbl.Font = FONT_MED
+		lbl.Font = FONTS.med
 		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5527,7 +5537,7 @@ local function buildGUI()
 
 		local val = Instance.new("TextLabel")
 		val.TextColor3 = Theme.accent2
-		val.Font = FONT_SEMI
+		val.Font = FONTS.semi
 		val.TextSize = compact and 11 or 12
 		val.TextXAlignment = Enum.TextXAlignment.Right
 		val.BackgroundTransparency = 1
@@ -5649,7 +5659,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
-		lbl.Font = FONT_MED
+		lbl.Font = FONTS.med
 		lbl.TextSize = 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5671,7 +5681,7 @@ local function buildGUI()
 
 		local val = Instance.new("TextLabel")
 		val.TextColor3 = Theme.accent2
-		val.Font = FONT_SEMI
+		val.Font = FONTS.semi
 		val.TextSize = 13
 		val.TextXAlignment = Enum.TextXAlignment.Left
 		val.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5684,7 +5694,7 @@ local function buildGUI()
 		local chevron = Instance.new("TextLabel")
 		chevron.Text = "▾"
 		chevron.TextColor3 = Theme.subtext
-		chevron.Font = FONT_BOLD
+		chevron.Font = FONTS.bold
 		chevron.TextSize = 13
 		chevron.TextXAlignment = Enum.TextXAlignment.Center
 		chevron.BackgroundTransparency = 1
@@ -5745,7 +5755,7 @@ local function buildGUI()
 
 				local title = Instance.new("TextLabel")
 				title.Text = labelText
-				title.Font = FONT_BOLD
+				title.Font = FONTS.bold
 				title.TextSize = 15
 				title.TextColor3 = Theme.text
 				title.TextXAlignment = Enum.TextXAlignment.Left
@@ -5757,7 +5767,7 @@ local function buildGUI()
 
 				local closeB = Instance.new("TextButton")
 				closeB.Text = "×"
-				closeB.Font = FONT_BOLD
+				closeB.Font = FONTS.bold
 				closeB.TextSize = 18
 				closeB.TextColor3 = Theme.subtext
 				closeB.BackgroundColor3 = Theme.card
@@ -5774,7 +5784,7 @@ local function buildGUI()
 				searchBox.Text = ""
 				searchBox.PlaceholderText = "Search country..."
 				searchBox.ClearTextOnFocus = false
-				searchBox.Font = FONT_REG
+				searchBox.Font = FONTS.reg
 				searchBox.TextSize = 13
 				searchBox.TextColor3 = Theme.text
 				searchBox.PlaceholderColor3 = Theme.muted
@@ -5833,7 +5843,7 @@ local function buildGUI()
 							makeCorner(rb, 8)
 							local rl = Instance.new("TextLabel")
 							rl.Text = name
-							rl.Font = selected and FONT_SEMI or FONT_MED
+							rl.Font = selected and FONTS.semi or FONTS.med
 							rl.TextSize = 13
 							rl.TextColor3 = selected and Theme.accent2 or Theme.text
 							rl.TextXAlignment = Enum.TextXAlignment.Left
@@ -5855,7 +5865,7 @@ local function buildGUI()
 					if #rows == 0 then
 						local empty = Instance.new("TextLabel")
 						empty.Text = "No countries found"
-						empty.Font = FONT_REG
+						empty.Font = FONTS.reg
 						empty.TextSize = 12
 						empty.TextColor3 = Theme.muted
 						empty.BackgroundTransparency = 1
@@ -5914,7 +5924,7 @@ local function buildGUI()
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
-		lbl.Font = FONT_SEMI
+		lbl.Font = FONTS.semi
 		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5978,7 +5988,7 @@ local function buildGUI()
 
 		local t = Instance.new("TextLabel")
 		t.Text = titleText
-		t.Font = FONT_SEMI
+		t.Font = FONTS.semi
 		t.TextSize = compact and 12 or 13
 		t.TextColor3 = Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
@@ -5990,7 +6000,7 @@ local function buildGUI()
 
 		local bodyLbl = Instance.new("TextLabel")
 		bodyLbl.Text = bodyText
-		bodyLbl.Font = FONT_REG
+		bodyLbl.Font = FONTS.reg
 		bodyLbl.TextSize = compact and 11 or 12
 		bodyLbl.TextColor3 = Theme.subtext
 		bodyLbl.TextWrapped = true
@@ -6053,7 +6063,7 @@ local function buildGUI()
 
 		local t = Instance.new("TextLabel")
 		t.Text = p.title
-		t.Font = FONT_BOLD
+		t.Font = FONTS.bold
 		t.TextSize = compact and 11 or 13
 		t.TextColor3 = Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
@@ -6065,7 +6075,7 @@ local function buildGUI()
 
 		local d = Instance.new("TextLabel")
 		d.Text = p.desc
-		d.Font = FONT_REG
+		d.Font = FONTS.reg
 		d.TextSize = compact and 9 or 10
 		d.TextColor3 = Theme.muted
 		d.TextXAlignment = Enum.TextXAlignment.Left
@@ -6349,7 +6359,7 @@ local function buildGUI()
 	local pillTitle = Instance.new("TextLabel")
 	pillTitle.Text = "DeepSeek Hub"
 	pillTitle.TextColor3 = Theme.text
-	pillTitle.Font = FONT_BOLD
+	pillTitle.Font = FONTS.bold
 	pillTitle.TextSize = 13
 	pillTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pillTitle.BackgroundTransparency = 1
@@ -6370,7 +6380,7 @@ local function buildGUI()
 	local pillStatus = Instance.new("TextLabel")
 	pillStatus.Text = "Running"
 	pillStatus.TextColor3 = Theme.subtext
-	pillStatus.Font = FONT_REG
+	pillStatus.Font = FONTS.reg
 	pillStatus.TextSize = 10
 	pillStatus.TextXAlignment = Enum.TextXAlignment.Left
 	pillStatus.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6528,7 +6538,7 @@ local function buildGUI()
 	local resizeMark = Instance.new("TextLabel")
 	resizeMark.Text = "\u{25E2}"
 	resizeMark.TextColor3 = Theme.muted
-	resizeMark.Font = FONT_BOLD
+	resizeMark.Font = FONTS.bold
 	resizeMark.TextSize = compact and 16 or 13
 	resizeMark.TextXAlignment = Enum.TextXAlignment.Right
 	resizeMark.TextYAlignment = Enum.TextYAlignment.Bottom
