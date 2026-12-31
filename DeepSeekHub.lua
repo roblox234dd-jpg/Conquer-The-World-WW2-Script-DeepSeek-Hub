@@ -257,7 +257,9 @@ local Config = {
 	AutoMissiles = true,
 	AutoDaily = true,
 	AutoAlliance = true,
-	AutoAcceptAlliance = true,
+	AutoAcceptAlliance = false,
+	RespectManualDiplomacy = true,
+	AllianceBlocklist = {},
 	AutoDefendCoast = true,
 	AutoHuntFleets = true,
 	AutoSaveResearch = true,
@@ -333,7 +335,7 @@ local function getPresetValues(name)
 	local custom = type(Config.PresetValues) == "table" and Config.PresetValues[name] or nil
 	if type(custom) == "table" then
 		for k, v in pairs(custom) do
-			if Config[k] ~= nil and k ~= "Preset" and k ~= "PresetValues" then result[k] = v end
+			if Config[k] ~= nil and k ~= "Preset" and k ~= "PresetValues" and k ~= "AllianceBlocklist" then result[k] = v end
 		end
 	end
 	return result
@@ -346,7 +348,7 @@ local function syncPresetOverrides()
 	if type(Config.PresetValues) ~= "table" then Config.PresetValues = {} end
 	local custom = nil
 	for k, defaultVal in pairs(CONFIG_DEFAULTS) do
-		if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" then
+		if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" and k ~= "AllianceBlocklist" then
 			local expected = base[k]
 			if expected == nil then expected = defaultVal end
 			local cur = Config[k]
@@ -1681,11 +1683,45 @@ local function isPlannedWarTarget(country, name)
 	return justifications[name] ~= nil
 end
 
+local botDeclaredAt = {}
+local userStartedWars = {}
+local pendingAllianceRequests = {}
+local lastAllies = {}
+local botAllianceAskedAt = {}
+
+local function allianceBlocked(name)
+	if Config.RespectManualDiplomacy == false then return false end
+	return type(Config.AllianceBlocklist) == "table" and Config.AllianceBlocklist[name] == true
+end
+
+local function blockAlliance(name)
+	if type(name) ~= "string" or name == "" then return end
+	if type(Config.AllianceBlocklist) ~= "table" then Config.AllianceBlocklist = {} end
+	if Config.AllianceBlocklist[name] ~= true then
+		Config.AllianceBlocklist[name] = true
+		saveConfig()
+	end
+end
+
+local function isUserStartedWar(name)
+	return Config.RespectManualDiplomacy ~= false and userStartedWars[name] == true
+end
+
+local function hasActiveUserWar(country)
+	if Config.RespectManualDiplomacy == false or not country then return false end
+	local enemies = getDiplomacySets(country)
+	for name in pairs(userStartedWars) do
+		if enemies[name] then return true end
+	end
+	return false
+end
+
 local function allianceRequestAllowed(country, requester)
 	if Config.AutoAcceptAlliance == false then return false end
 	if not country or not requester then return false end
 	local name = requester.Name
 	if not name or name == country.Name then return false end
+	if allianceBlocked(name) then return false end
 	if isPlannedWarTarget(country, name) then return false end
 	local enemies = getDiplomacySets(country)
 	if enemies[name] then return false end
@@ -1730,14 +1766,21 @@ local function getPreparationInfo(country)
 			end
 		end
 		for tile in pairs(frontier) do
-			capacity += 1
+			local ownHere = 0
+			local foreignHere = false
 			for _, child in ipairs(tile:GetChildren()) do
 				if child:IsA("Model") then
 					local mc = getAttr(child, "country")
 					local cc = getAttr(child, "color")
 					local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
-					if mc == country.Name or chex == myHex then staged += 1 end
+					if mc == country.Name or chex == myHex then ownHere += 1 else foreignHere = true end
 				end
+			end
+			if ownHere > 0 then
+				capacity += 1
+				staged += ownHere
+			elseif not foreignHere then
+				capacity += 1
 			end
 		end
 	end
@@ -1788,6 +1831,27 @@ end
 
 local function managerDiplomacy(country)
 	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
+	local nowClock = os.clock()
+	for name, t in pairs(botDeclaredAt) do
+		if not enemies[name] and (nowClock - t) > 10 then botDeclaredAt[name] = nil end
+	end
+	for name in pairs(userStartedWars) do
+		if not enemies[name] then userStartedWars[name] = nil end
+	end
+	for name in pairs(enemies) do
+		if not botDeclaredAt[name] then userStartedWars[name] = true end
+	end
+	for name in pairs(lastAllies) do
+		if not allies[name] then
+			local obj = countryByName[name]
+			if obj and getAttr(obj, "isDead") ~= true and not enemies[name] and not puppets[name]
+				and (getAttr(obj, "tileCount", 0) or 0) > 0 then
+				blockAlliance(name)
+			end
+		end
+	end
+	table.clear(lastAllies)
+	for name in pairs(allies) do lastAllies[name] = true end
 	local pp = getAttr(country, "politicalPower", 0) or 0
 	local money = getAttr(country, "money", 0) or 0
 	local stability, stabilityTarget, tension, oppSupport, foreignOps = stabilityInfo(country)
@@ -1822,7 +1886,7 @@ local function managerDiplomacy(country)
 					end
 					if ready then
 						local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
-						if ok then markAction() end
+						if ok then botDeclaredAt[name] = os.clock(); userStartedWars[name] = nil; markAction() end
 					end
 				end
 			end
@@ -1871,17 +1935,39 @@ local function managerDiplomacy(country)
 	end
 
 	local diplomacy = getChild(country, "Diplomacy")
-	if diplomacy and Config.AutoAcceptAlliance ~= false then
-		local requests = getChild(diplomacy, "AllianceRequests")
-		if requests then
-			for _, v in ipairs(requests:GetChildren()) do
-				if v:IsA("ObjectValue") and canCall("allyreq_" .. v.Name, 5) then
-					local requester = v.Value or countryByName[v.Name]
-					if requester and allianceRequestAllowed(country, requester) then
+	local requests = diplomacy and getChild(diplomacy, "AllianceRequests")
+	local currentReq = {}
+	if requests then
+		for _, v in ipairs(requests:GetChildren()) do
+			if v:IsA("ObjectValue") then
+				local name = v.Name
+				currentReq[name] = true
+				local rec = pendingAllianceRequests[name]
+				if not rec then
+					rec = { accepted = false, seenAt = os.clock() }
+					pendingAllianceRequests[name] = rec
+				end
+				if Config.AutoAcceptAlliance ~= false and not rec.accepted then
+					local requester = v.Value or countryByName[name]
+					if requester and allianceRequestAllowed(country, requester) and canCall("allyreq_" .. name, 5) then
 						fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
+						rec.accepted = true
+						markAction()
 					end
 				end
 			end
+		end
+	end
+	for name, rec in pairs(pendingAllianceRequests) do
+		if not currentReq[name] then
+			if not rec.accepted then
+				local enemiesNow, alliesNow = getDiplomacySets(country)
+				if not alliesNow[name] and not enemiesNow[name] then
+					local obj = countryByName[name]
+					if obj and getAttr(obj, "isDead") ~= true then blockAlliance(name) end
+				end
+			end
+			pendingAllianceRequests[name] = nil
 		end
 	end
 
@@ -1894,7 +1980,9 @@ local function managerDiplomacy(country)
 			for name, obj in pairs(countryByName) do
 				if name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
 					and not justifications[name] and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
-					and not isFriendlyName(country, name) and not isPlannedWarTarget(country, name) then
+					and not isFriendlyName(country, name) and not isPlannedWarTarget(country, name)
+					and not allianceBlocked(name) and pendingAllianceRequests[name] == nil
+					and not (botAllianceAskedAt[name] and (os.clock() - botAllianceAskedAt[name]) < 300) then
 					local otherGov = getChild(obj, "Government")
 					if getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
 				end
@@ -1902,7 +1990,8 @@ local function managerDiplomacy(country)
 			table.sort(candidates, function(a, b) return countryPower(a) > countryPower(b) end)
 			local target = candidates[1]
 			if target and canCall("allyTry_" .. target.Name, 45) then
-				invoke(DiplomacyRemotes.TryRequestAlliance, target)
+				local ok = invoke(DiplomacyRemotes.TryRequestAlliance, target)
+				if ok then botAllianceAskedAt[target.Name] = os.clock() end
 			end
 		end
 	end
@@ -1916,7 +2005,7 @@ local function managerDiplomacy(country)
 	local wantPeace = stability < 45 or stabilityTarget < 40 or tension > 0 or foreignOps > 0
 	for _, name in ipairs(enemyList) do
 		local target = countryByName[name]
-		if target and canCall("peaceOffer_" .. name, 60) then
+		if target and not isUserStartedWar(name) and canCall("peaceOffer_" .. name, 60) then
 			local enemyPower = countryPower(target)
 			if wantPeace or myPower < enemyPower * 0.55 then
 				local treaty = { money = 0, manpower = 0, puppet = false, takeTiles = {}, giveTiles = {}, treatyType = "Peace" }
@@ -2903,9 +2992,16 @@ local function managerArmyMovement(country)
 		end
 		local totalUnits = #ownUnits
 		local stagePosts, stageSet = {}, {}
-		if targetGroup and #targetGroup.tiles > 0 and totalUnits > 0 then
-			local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, #targetGroup.tiles)
-			stagePosts, stageSet = pickGuardPosts({ targetGroup }, wantStage, false)
+		if targetGroup and totalUnits > 0 then
+			local stageTiles = {}
+			for _, id in ipairs(targetGroup.tiles) do
+				if freeArr[id] or (ownCount[id] or 0) > 0 then stageTiles[#stageTiles + 1] = id end
+			end
+			if #stageTiles > 0 then
+				local stageGroup = { name = targetGroup.name, tiles = stageTiles, weight = targetGroup.weight }
+				local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, #stageTiles)
+				stagePosts, stageSet = pickGuardPosts({ stageGroup }, wantStage, false)
+			end
 		end
 		stagePostSet = next(stageSet) ~= nil and stageSet or nil
 		local stageCount = 0
@@ -2915,7 +3011,15 @@ local function managerArmyMovement(country)
 		if guardWant > 0 then
 			local otherGroups = {}
 			for _, g in ipairs(groups) do
-				if g ~= targetGroup then otherGroups[#otherGroups + 1] = g end
+				if g ~= targetGroup then
+					local usable = {}
+					for _, id in ipairs(g.tiles) do
+						if freeArr[id] or (ownCount[id] or 0) > 0 then usable[#usable + 1] = id end
+					end
+					if #usable > 0 then
+						otherGroups[#otherGroups + 1] = { name = g.name, tiles = usable, weight = g.weight }
+					end
+				end
 			end
 			guardPosts, guardSet = pickGuardPosts(otherGroups, guardWant, false)
 		end
@@ -4420,6 +4524,8 @@ local function setupEventHandlers()
 				if requester:IsA("ObjectValue") then requester = requester.Value or countryByName[requester.Name] end
 			end)
 			if me and requester and allianceRequestAllowed(me, requester) then
+				local rname = requester.Name
+				if rname and pendingAllianceRequests[rname] then pendingAllianceRequests[rname].accepted = true end
 				fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
 				markAction()
 			end
@@ -4464,6 +4570,26 @@ local function setupEventHandlers()
 					local takeTiles = data.takeTiles or {}
 					local puppet = data.puppet == true
 					accept = (not puppet) and #takeTiles == 0 and #giveTiles == 0 and money >= 0 and manpower >= 0
+					if accept and Config.RespectManualDiplomacy ~= false then
+						local sender = nil
+						for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
+							local v = data[key]
+							if type(v) == "string" and v ~= "" then sender = v; break end
+						end
+						if not sender and treaty then
+							for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
+								local v = getAttr(treaty, key)
+								if type(v) == "string" and v ~= "" then sender = v; break end
+							end
+							if not sender and countryByName[treaty.Name] then sender = treaty.Name end
+						end
+						if sender then
+							if isUserStartedWar(sender) then accept = false end
+						else
+							local me = getMyCountry()
+							if me and hasActiveUserWar(me) then accept = false end
+						end
+					end
 				end
 			end
 			fire(DiplomacyRemotes.TreatyResponse, treaty, accept)
@@ -4473,7 +4599,9 @@ local function setupEventHandlers()
 	pcall(function()
 		DiplomacyRemotes.AllianceCallToWar.OnClientEvent:Connect(function(ally, target)
 			if target and target.Parent == Countries and getAttr(target, "isDead") ~= true then
-				invoke(DiplomacyRemotes.TryDeclareWar, target); markAction()
+				local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
+				if ok then botDeclaredAt[target.Name] = os.clock(); userStartedWars[target.Name] = nil end
+				markAction()
 			end
 		end)
 	end)
@@ -6023,6 +6151,7 @@ local function buildGUI()
 		{ "Auto Daily", "AutoDaily" },
 		{ "Auto Alliance", "AutoAlliance" },
 		{ "Accept Alliances", "AutoAcceptAlliance" },
+		{ "Respect My Diplomacy", "RespectManualDiplomacy" },
 		{ "Auto Defend Coast", "AutoDefendCoast" },
 		{ "Auto Hunt Fleets", "AutoHuntFleets" },
 		{ "Auto Save Research", "AutoSaveResearch" },
@@ -6117,7 +6246,7 @@ local function buildGUI()
 	end, function() return Config.TargetCountry end, function(v) Config.TargetCountry = v end, nextDip())
 	makeToggle(dipTab, "Prepare for War", function() return Config.PrepareWar ~= false end, function(v) Config.PrepareWar = v end, nextDip())
 	makeInfoCard(dipTab, "swords", "How the War Target works", "Tap Attack country to open the country list and use the search box to find a country quickly (or leave Auto). The bot justifies war on it, builds up its divisions until the army is stronger than the target, lines divisions up on the target's border and builds forts there. When the justification is ready and the army is big enough it declares war and attacks.", nextDip())
-	makeInfoCard(dipTab, "handshake", "Automated Diplomacy", "• Justifies wars and declares them as soon as the justification is ready\n• Accepts alliance offers when Accept Alliances is on (Auto tab), except from the war target or a country we are preparing against — and never allies the war target automatically\n• Calls allies to war\n• Sends peace offers when losing\n• Forms countries when requirements are met\n• Runs operations: propaganda, party funding, coups", nextDip())
+	makeInfoCard(dipTab, "handshake", "Automated Diplomacy", "• Justifies wars and declares them as soon as the justification is ready\n• Respects your manual diplomacy (Respect My Diplomacy): never stops wars you started yourself and never re-allies countries you rejected or removed from allies\n• Accepts alliance offers only when Accept Alliances is on (Auto tab), except from the war target or a country we are preparing against — and never allies the war target automatically\n• Calls allies to war\n• Sends peace offers when losing (only in wars the bot started itself)\n• Forms countries when requirements are met\n• Runs operations: propaganda, party funding, coups", nextDip())
 	makeInfoCard(dipTab, "flag", "War Preparation", "With Prepare for War on (Diplomacy tab), the bot picks a target at peace and lines most of the army (about 60%) along the target's border; the rest guard other fronts, with more guards next to stronger neighbours. It builds border forts, forward airfields and ships, and starts the war justification only when enough divisions are actually standing on the target border. With the switch off there is no preparation phase.", nextDip())
 
 	-- ========================================================================
@@ -6146,7 +6275,7 @@ local function buildGUI()
 	makeButton(cfgTab, "Reset preset edits", "rotate-ccw", false, function()
 		Config.PresetValues = {}
 		for k, v in pairs(CONFIG_DEFAULTS) do
-			if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" then Config[k] = v end
+			if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" and k ~= "AllianceBlocklist" then Config[k] = v end
 		end
 		local preset = getPresetValues(Config.Preset)
 		for k, v in pairs(preset) do Config[k] = v end
@@ -6154,7 +6283,12 @@ local function buildGUI()
 		saveConfig()
 		return "Presets reset"
 	end, nextCfg())
-	makeInfoCard(cfgTab, "settings-2", "Config File", "Settings are stored in DeepSeekHubConfig.json and loaded automatically on the next launch.", nextCfg())
+	makeButton(cfgTab, "Allow blocked alliances", "handshake", false, function()
+		Config.AllianceBlocklist = {}
+		saveConfig()
+		return "Allowed"
+	end, nextCfg())
+	makeInfoCard(cfgTab, "settings-2", "Config File", "Settings are stored in DeepSeekHubConfig.json and loaded automatically on the next launch. Countries you rejected or removed from allies are kept in an alliance blocklist: Respect My Diplomacy (Auto tab) stops the bot from allying them automatically, and Allow blocked alliances clears that list.", nextCfg())
 
 	-- ========================================================================
 	-- Tab: About
@@ -6164,7 +6298,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), spreads divisions over all our borders and coasts as guard posts (instead of marching everyone to one front), builds border forts, forward airfields and ships — and starts the war justification only when the army and guard posts are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War preparation really stages the army: about 60% of divisions line up on the target's border before the justification starts, while the rest guard every other front — the stronger a neighbour, the more guard posts are placed on its border\n• Alliance requests no longer ruin the war target: offers from the target or a country being justified are ignored, Auto Alliance never targets them, and a new Accept Alliances switch (Auto tab) controls incoming offers\n• Transport ships are used much more often: up to 8 divisions embark, bigger transport cap, savings for transports, faster loading and port exits", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), spreads divisions over all our borders and coasts as guard posts (instead of marching everyone to one front), builds border forts, forward airfields and ships — and starts the war justification only when the army and guard posts are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War preparation really stages the army: about 60% of divisions line up on the target's border before the justification starts, while the rest guard every other front — the stronger a neighbour, the more guard posts are placed on its border\n• Alliance requests no longer ruin the war target: offers from the target or a country being justified are ignored, Auto Alliance never targets them, and a new Accept Alliances switch (Auto tab) controls incoming offers\n• Transport ships are used much more often: up to 8 divisions embark, bigger transport cap, savings for transports, faster loading and port exits\n• Respects manual diplomacy: wars you started yourself are never ended by the bot (no peace offers and no accepted peace deals), countries you rejected or removed from allies are not re-allied automatically — Accept Alliances is off by default, Respect My Diplomacy is on, and Allow blocked alliances in Config clears the blocklist", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
