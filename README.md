@@ -8,10 +8,9 @@ Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Moder
 
 ```lua
 local urls = {
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/DeepSeekHub.lua",
     "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua",
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
-    "https://cdn.statically.io/gh/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
 }
 local function fetch(url)
     local ok, res = pcall(function()
