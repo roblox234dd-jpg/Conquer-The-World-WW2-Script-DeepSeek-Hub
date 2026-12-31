@@ -61,6 +61,7 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 
 local task = task or { wait = wait, spawn = spawn, delay = delay }
+local DSHRemotes, DSHModules, DSHState, DSHUtil, DSHMap, DSHGui = {}, {}, {}, {}, {}, {}
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
 	for _ = 1, 600 do
@@ -197,21 +198,21 @@ DeepSeekBootUI("DeepSeek Hub: loading game data...")
 local RS = ReplicatedStorage
 local Common = DeepSeekWaitChild(RS, "Common")
 local Countries = DeepSeekWaitChild(RS, "Countries")
-local PlayerRemotes = DeepSeekWaitChild(RS, "Player")
-local ArmyRemotes = DeepSeekWaitChild(RS, "Army")
-local GovernmentRemotes = DeepSeekWaitChild(RS, "Government")
-local ResearchRemotes = DeepSeekWaitChild(RS, "Research")
-local DiplomacyRemotes = DeepSeekWaitChild(RS, "Diplomacy")
-local CitiesRemotes = DeepSeekWaitChild(RS, "Cities")
-local PortRemotes = DeepSeekWaitChild(CitiesRemotes, "Port")
-local EconomyRemotes = DeepSeekWaitChild(RS, "Economy")
-local FleetRemotes = DeepSeekWaitChild(RS, "Fleet")
-local PlanesRemotes = DeepSeekWaitChild(RS, "Planes")
-local TileProjectRemotes = DeepSeekWaitChild(RS, "TileProjects")
-local StrikeRemotes = DeepSeekWaitChild(RS, "Strikes")
-local ProductionRemotes = DeepSeekWaitChild(RS, "Production")
-local ServersRemotes = DeepSeekWaitChild(RS, "Servers")
-local DailyRewardRemotes = DeepSeekWaitChild(RS, "DailyReward")
+ DSHRemotes.PlayerRemotes = DeepSeekWaitChild(RS, "Player")
+ DSHRemotes.ArmyRemotes = DeepSeekWaitChild(RS, "Army")
+ DSHRemotes.GovernmentRemotes = DeepSeekWaitChild(RS, "Government")
+ DSHRemotes.ResearchRemotes = DeepSeekWaitChild(RS, "Research")
+ DSHRemotes.DiplomacyRemotes = DeepSeekWaitChild(RS, "Diplomacy")
+ DSHRemotes.CitiesRemotes = DeepSeekWaitChild(RS, "Cities")
+ DSHRemotes.PortRemotes = DeepSeekWaitChild(DSHRemotes.CitiesRemotes, "Port")
+ DSHRemotes.EconomyRemotes = DeepSeekWaitChild(RS, "Economy")
+ DSHRemotes.FleetRemotes = DeepSeekWaitChild(RS, "Fleet")
+ DSHRemotes.PlanesRemotes = DeepSeekWaitChild(RS, "Planes")
+ DSHRemotes.TileProjectRemotes = DeepSeekWaitChild(RS, "TileProjects")
+ DSHRemotes.StrikeRemotes = DeepSeekWaitChild(RS, "Strikes")
+ DSHRemotes.ProductionRemotes = DeepSeekWaitChild(RS, "Production")
+ DSHRemotes.ServersRemotes = DeepSeekWaitChild(RS, "Servers")
+ DSHRemotes.DailyRewardRemotes = DeepSeekWaitChild(RS, "DailyReward")
 DeepSeekBootUI("DeepSeek Hub: starting menu...")
 
 local function safeRequire(parent, name)
@@ -223,52 +224,52 @@ local function safeRequire(parent, name)
 	return nil
 end
 
-local ResearchCommon = safeRequire(Common, "ResearchCommon")
-local NavyCommon = safeRequire(Common, "NavyCommon")
-local ArmyCommon = safeRequire(Common, "ArmyCommon")
-local DiplomacyCommon = safeRequire(Common, "DiplomacyCommon")
-local StabilityCommon = safeRequire(Common, "StabilityCommon")
-local CivilWarCommon = safeRequire(Common, "CivilWarCommon")
-local PoliciesCommon = safeRequire(Common, "PoliciesCommon")
-local StrikesCommon = safeRequire(Common, "StrikesCommon")
-local CountryProductionCommon = safeRequire(Common, "CountryProductionCommon")
+ DSHModules.ResearchCommon = safeRequire(Common, "ResearchCommon")
+ DSHModules.NavyCommon = safeRequire(Common, "NavyCommon")
+ DSHModules.ArmyCommon = safeRequire(Common, "ArmyCommon")
+ DSHModules.DiplomacyCommon = safeRequire(Common, "DiplomacyCommon")
+ DSHModules.StabilityCommon = safeRequire(Common, "StabilityCommon")
+ DSHModules.CivilWarCommon = safeRequire(Common, "CivilWarCommon")
+ DSHModules.PoliciesCommon = safeRequire(Common, "PoliciesCommon")
+ DSHModules.StrikesCommon = safeRequire(Common, "StrikesCommon")
+ DSHModules.CountryProductionCommon = safeRequire(Common, "CountryProductionCommon")
 
 -- ============================================================================
 -- Helpers
 -- ============================================================================
-local function jdec(value, fallback)
+ function DSHUtil.jdec(value, fallback)
 	if type(value) ~= "string" or value == "" then return fallback end
 	local ok, result = pcall(HttpService.JSONDecode, HttpService, value)
 	if ok and result ~= nil then return result end
 	return fallback
 end
 
-local function getAttr(instance, name, default)
+ function DSHUtil.getAttr(instance, name, default)
 	if not instance then return default end
 	local ok, value = pcall(function() return instance:GetAttribute(name) end)
 	if ok and value ~= nil then return value end
 	return default
 end
 
-local function getChild(parent, name)
+ function DSHUtil.getChild(parent, name)
 	if not parent then return nil end
 	return parent:FindFirstChild(name)
 end
 
-local function fire(remote, ...)
+ function DSHUtil.fire(remote, ...)
 	if not remote then return false end
 	local ok = pcall(remote.FireServer, remote, ...)
 	return ok
 end
 
-local function invoke(remote, ...)
+ function DSHUtil.invoke(remote, ...)
 	if not remote then return false, nil end
 	local ok, a, b, c = pcall(remote.InvokeServer, remote, ...)
 	if ok then return a, b, c end
 	return false, tostring(a)
 end
 
-local function now()
+ function DSHUtil.now()
 	return Workspace:GetServerTimeNow()
 end
 
@@ -312,12 +313,12 @@ function DeepSeekProtectGui(sg)
 	end)
 end
 
-local lastCall = { diplo = { botDeclaredAt = {}, userStartedWars = {}, pendingAllianceRequests = {}, lastAllies = {}, botAllianceAskedAt = {} } }
-local function canCall(key, interval)
+ DSHState.lastCall = { diplo = { botDeclaredAt = {}, userStartedWars = {}, pendingAllianceRequests = {}, lastAllies = {}, botAllianceAskedAt = {} } }
+ function DSHUtil.canCall(key, interval)
 	local t = os.clock()
-	local prev = lastCall[key]
+	local prev = DSHState.lastCall[key]
 	if prev and (t - prev) < interval then return false end
-	lastCall[key] = t
+	DSHState.lastCall[key] = t
 	return true
 end
 
@@ -452,15 +453,15 @@ local function syncPresetOverrides()
 end
 
 local CONFIG_FILE = "DeepSeekHubConfig.json"
-local controlRegistry = {}
-local presetCardRefreshers = {}
+ DSHState.controlRegistry = {}
+ DSHState.presetCardRefreshers = {}
 
 local function saveConfig()
 	syncPresetOverrides()
 	local ok, data = pcall(function() return HttpService:JSONEncode(Config) end)
 	if not ok then return false end
 	if DeepSeekWriteFile(CONFIG_FILE, data) then
-		for _, fn in pairs(presetCardRefreshers) do pcall(fn) end
+		for _, fn in pairs(DSHState.presetCardRefreshers) do pcall(fn) end
 		return true
 	end
 	return false
@@ -484,7 +485,7 @@ local function loadConfig()
 			Config.RespectManualDiplomacy = true
 		end
 		if type(Config.AllianceBlocklist) ~= "table" then Config.AllianceBlocklist = {} end
-		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		for _, fn in pairs(DSHState.controlRegistry) do pcall(fn) end
 		return true
 	end
 	return false
@@ -493,8 +494,8 @@ end
 -- ============================================================================
 -- BotStatus
 -- ============================================================================
-local statusLabel = nil
-local guiRefs = {}
+ DSHState.statusLabel = nil
+ DSHState.guiRefs = {}
 local BotStatus = {
 	phase = "starting",
 	country = "-",
@@ -508,7 +509,7 @@ local BotStatus = {
 	startedAt = os.time(),
 }
 
-local function fmtShort(n)
+ function DSHUtil.fmtShort(n)
 	if type(n) ~= "number" then return "—" end
 	n = math.floor(n)
 	if n >= 1e9 then return string.format("%.2fB", n / 1e9) end
@@ -518,7 +519,7 @@ local function fmtShort(n)
 	return tostring(n)
 end
 
-local function phaseText(phase)
+ function DSHUtil.phaseText(phase)
 	if phase == "running" then return "Running" end
 	if phase == "starting" then return "Starting…" end
 	if phase == "waiting for country" then return "Waiting for country" end
@@ -529,7 +530,7 @@ local function phaseText(phase)
 	return tostring(phase or "—")
 end
 
-local function publishStatus()
+ function DSHUtil.publishStatus()
 	local text = string.format(
 		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
@@ -555,44 +556,44 @@ local function publishStatus()
 	end
 	pcall(function() sv.Value = text end)
 
-	if statusLabel and statusLabel.Parent then
+	if DSHState.statusLabel and DSHState.statusLabel.Parent then
 		local short = string.format("%s  ·  %d actions", BotStatus.country or "—", BotStatus.actions)
 		if BotStatus.staging ~= "" then short = short .. "  ·  Staging: " .. BotStatus.staging end
 		if BotStatus.note ~= "" then short = short .. "  ·  " .. BotStatus.note end
 		if BotStatus.lastError ~= "" then short = short .. "  ·  " .. BotStatus.lastError end
-		pcall(function() statusLabel.Text = short end)
+		pcall(function() DSHState.statusLabel.Text = short end)
 	end
-	if guiRefs.phase and guiRefs.phase.Parent then guiRefs.phase.Text = phaseText(BotStatus.phase) end
-	if guiRefs.country and guiRefs.country.Parent then guiRefs.country.Text = tostring(BotStatus.country or "—") end
-	if guiRefs.money and guiRefs.money.Parent then guiRefs.money.Text = "$" .. fmtShort(BotStatus.money) end
-	if guiRefs.pp and guiRefs.pp.Parent then guiRefs.pp.Text = fmtShort(BotStatus.pp) end
-	if guiRefs.divisions and guiRefs.divisions.Parent then guiRefs.divisions.Text = fmtShort(BotStatus.divisions) end
-	if guiRefs.manpower and guiRefs.manpower.Parent then guiRefs.manpower.Text = fmtShort(BotStatus.manpower) end
-	if guiRefs.pillStatus and guiRefs.pillStatus.Parent then
-		guiRefs.pillStatus.Text = string.format("%s · %s", phaseText(BotStatus.phase), tostring(BotStatus.country or "—"))
+	if DSHState.guiRefs.phase and DSHState.guiRefs.phase.Parent then DSHState.guiRefs.phase.Text = DSHUtil.phaseText(BotStatus.phase) end
+	if DSHState.guiRefs.country and DSHState.guiRefs.country.Parent then DSHState.guiRefs.country.Text = tostring(BotStatus.country or "—") end
+	if DSHState.guiRefs.money and DSHState.guiRefs.money.Parent then DSHState.guiRefs.money.Text = "$" .. DSHUtil.fmtShort(BotStatus.money) end
+	if DSHState.guiRefs.pp and DSHState.guiRefs.pp.Parent then DSHState.guiRefs.pp.Text = DSHUtil.fmtShort(BotStatus.pp) end
+	if DSHState.guiRefs.divisions and DSHState.guiRefs.divisions.Parent then DSHState.guiRefs.divisions.Text = DSHUtil.fmtShort(BotStatus.divisions) end
+	if DSHState.guiRefs.manpower and DSHState.guiRefs.manpower.Parent then DSHState.guiRefs.manpower.Text = DSHUtil.fmtShort(BotStatus.manpower) end
+	if DSHState.guiRefs.pillStatus and DSHState.guiRefs.pillStatus.Parent then
+		DSHState.guiRefs.pillStatus.Text = string.format("%s · %s", DSHUtil.phaseText(BotStatus.phase), tostring(BotStatus.country or "—"))
 	end
-	if guiRefs.pillDot and guiRefs.pillDot.Parent then
-		guiRefs.pillDot.BackgroundColor3 = BotStatus.phase == "running" and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(109, 139, 255)
+	if DSHState.guiRefs.pillDot and DSHState.guiRefs.pillDot.Parent then
+		DSHState.guiRefs.pillDot.BackgroundColor3 = BotStatus.phase == "running" and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(109, 139, 255)
 	end
 end
 
-local function logError(where, err)
+ function DSHUtil.logError(where, err)
 	BotStatus.lastError = string.format("%s: %s", where, tostring(err):sub(1, 160))
 end
 
-local function markAction()
+ function DSHUtil.markAction()
 	BotStatus.actions += 1
 end
 
 local PerfTimes = {}
-local function safeCall(name, fn, ...)
+ function DSHUtil.safeCall(name, fn, ...)
 	local t0 = os.clock()
 	local ok, err = pcall(fn, ...)
 	PerfTimes[name] = os.clock() - t0
-	if not ok then logError(name, err) end
+	if not ok then DSHUtil.logError(name, err) end
 end
 
-local function publishPerf(total)
+ function DSHUtil.publishPerf(total)
 	local parts = {}
 	for name, dt in pairs(PerfTimes) do
 		if dt >= 0.003 then parts[#parts + 1] = { name = name, dt = dt } end
@@ -615,18 +616,18 @@ end
 -- ============================================================================
 -- World caches
 -- ============================================================================
-local colorToCountry = {}
-local countryByName = {}
+ DSHMap.colorToCountry = {}
+ DSHMap.countryByName = {}
 
-local function refreshCountryMaps()
-	table.clear(colorToCountry)
-	table.clear(countryByName)
+ function DSHMap.refreshCountryMaps()
+	table.clear(DSHMap.colorToCountry)
+	table.clear(DSHMap.countryByName)
 	for _, c in ipairs(Countries:GetChildren()) do
 		if c:IsA("ObjectValue") then
-			countryByName[c.Name] = c
-			local color = getAttr(c, "color")
+			DSHMap.countryByName[c.Name] = c
+			local color = DSHUtil.getAttr(c, "color")
 			if typeof(color) == "Color3" then
-				colorToCountry[color:ToHex()] = c.Name
+				DSHMap.colorToCountry[color:ToHex()] = c.Name
 			end
 		end
 	end
@@ -659,17 +660,17 @@ end
 
 function DeepSeekResolveCountry(name)
 	if type(name) ~= "string" or name == "" then return nil end
-	if countryByName[name] then return name end
-	for candidate in pairs(countryByName) do
+	if DSHMap.countryByName[name] then return name end
+	for candidate in pairs(DSHMap.countryByName) do
 		if DeepSeekCountryMatches(candidate, name) then return candidate end
 	end
 	return nil
 end
 
-local tileHexMemo = setmetatable({}, { __mode = "k" })
-local function tileColorHex(tile)
+ DSHState.tileHexMemo = setmetatable({}, { __mode = "k" })
+ function DSHMap.tileColorHex(tile)
 	if not tile then return "" end
-	local memo = tileHexMemo[tile]
+	local memo = DSHState.tileHexMemo[tile]
 	local color
 	if memo then
 		color = tile.Color
@@ -681,21 +682,21 @@ local function tileColorHex(tile)
 	end
 	if typeof(color) == "Color3" then
 		local hex = color:ToHex()
-		tileHexMemo[tile] = { color = color, hex = hex }
+		DSHState.tileHexMemo[tile] = { color = color, hex = hex }
 		return hex
 	end
 	return ""
 end
 
-local function tileCountryName(tile)
-	return colorToCountry[tileColorHex(tile)]
+ function DSHMap.tileCountryName(tile)
+	return DSHMap.colorToCountry[DSHMap.tileColorHex(tile)]
 end
 
-local MapCache = { map = nil, tiles = {}, adj = {}, version = nil }
+ DSHState.MapCache = { map = nil, tiles = {}, adj = {}, version = nil }
 
-local function rebuildMapCache()
+ function DSHMap.rebuildMapCache()
 	local map = Workspace:FindFirstChild("Map")
-	if not map or not map:IsA("Model") then MapCache.map = nil; return end
+	if not map or not map:IsA("Model") then DSHState.MapCache.map = nil; return end
 	local tiles = {}
 	local adj = {}
 	local byName = {}
@@ -709,7 +710,7 @@ local function rebuildMapCache()
 	end
 	for _, t in ipairs(tiles) do
 		local neighbours = {}
-		local raw = getAttr(t, "TileNeighbours")
+		local raw = DSHUtil.getAttr(t, "TileNeighbours")
 		if type(raw) == "string" then
 			for name in string.gmatch(raw, "([^,]+)") do
 				local other = byName[name] or byName[string.match(name, "^%s*(.-)%s*$")]
@@ -739,58 +740,58 @@ local function rebuildMapCache()
 	for i, t in ipairs(tiles) do
 		if not sea[t] then landIdx[#landIdx + 1] = i end
 	end
-	MapCache.idx = idx; MapCache.tileOfIdx = tileOfIdx; MapCache.nameToIdx = nameToIdx; MapCache.adjIdx = adjIdx; MapCache.landIdx = landIdx
-	MapCache.map = map; MapCache.tiles = tiles; MapCache.adj = adj; MapCache.byName = byName; MapCache.sea = sea; MapCache.land = land
-	MapCache.version = getAttr(Workspace, "landLinksVersion")
+	DSHState.MapCache.idx = idx; DSHState.MapCache.tileOfIdx = tileOfIdx; DSHState.MapCache.nameToIdx = nameToIdx; DSHState.MapCache.adjIdx = adjIdx; DSHState.MapCache.landIdx = landIdx
+	DSHState.MapCache.map = map; DSHState.MapCache.tiles = tiles; DSHState.MapCache.adj = adj; DSHState.MapCache.byName = byName; DSHState.MapCache.sea = sea; DSHState.MapCache.land = land
+	DSHState.MapCache.version = DSHUtil.getAttr(Workspace, "landLinksVersion")
 end
 
-local function getMapCache()
+ function DSHMap.getMapCache()
 	local map = Workspace:FindFirstChild("Map")
-	if MapCache.map ~= map or getAttr(Workspace, "landLinksVersion") ~= MapCache.version then
-		rebuildMapCache()
+	if DSHState.MapCache.map ~= map or DSHUtil.getAttr(Workspace, "landLinksVersion") ~= DSHState.MapCache.version then
+		DSHMap.rebuildMapCache()
 	end
-	return MapCache
+	return DSHState.MapCache
 end
 
-local function tileHasModel(tile)
+ function DSHMap.tileHasModel(tile)
 	return tile and tile:FindFirstChildWhichIsA("Model") ~= nil
 end
 
-local function getTroopModel(tile)
+ function DSHMap.getTroopModel(tile)
 	return tile and tile:FindFirstChildWhichIsA("Model")
 end
 
 -- FIXED: find a specific country's troop model on a tile (skips decor models)
-local function findTroopModelByColor(tile, colorHex)
+ function DSHMap.findTroopModelByColor(tile, colorHex)
 	if not tile then return nil end
 	for _, ch in ipairs(tile:GetChildren()) do
 		if ch:IsA("Model") then
-			local c = getAttr(ch, "color")
+			local c = DSHUtil.getAttr(ch, "color")
 			if typeof(c) == "Color3" and c:ToHex() == colorHex then return ch end
 		end
 	end
 	return nil
 end
 
-local function isSea(tile)
+ function DSHMap.isSea(tile)
 	return tile and string.match(tile.Name, "^Sea") ~= nil
 end
 
 -- ============================================================================
 -- Country selection
 -- ============================================================================
-local lastServerHop = -1000
-local lastCountryAttempt = -100
-local selectionCandidate = nil
+ DSHState.lastServerHop = -1000
+ DSHState.lastCountryAttempt = -100
+ DSHState.selectionCandidate = nil
 
 local function getAvailableCountries()
 	local list = {}
 	for _, c in ipairs(Countries:GetChildren()) do
-		if c:IsA("ObjectValue") and c.Value == nil and getAttr(c, "isDead") ~= true then
-			local score = (getAttr(c, "tileCount", 0) or 0)
-				+ (getAttr(c, "factories", 0) or 0) * 3
-				+ (getAttr(c, "divisions", 0) or 0) * 5
-				+ math.floor(math.max(0, (getAttr(c, "money", 0) or 0) - 30000) / 5000)
+		if c:IsA("ObjectValue") and c.Value == nil and DSHUtil.getAttr(c, "isDead") ~= true then
+			local score = (DSHUtil.getAttr(c, "tileCount", 0) or 0)
+				+ (DSHUtil.getAttr(c, "factories", 0) or 0) * 3
+				+ (DSHUtil.getAttr(c, "divisions", 0) or 0) * 5
+				+ math.floor(math.max(0, (DSHUtil.getAttr(c, "money", 0) or 0) - 30000) / 5000)
 			list[#list + 1] = { obj = c, name = c.Name, score = score }
 		end
 	end
@@ -799,13 +800,13 @@ local function getAvailableCountries()
 end
 
 local function trySelectCountry()
-	if os.clock() - lastCountryAttempt < 2 then return end
-	lastCountryAttempt = os.clock()
+	if os.clock() - DSHState.lastCountryAttempt < 2 then return end
+	DSHState.lastCountryAttempt = os.clock()
 	local avail = getAvailableCountries()
 	if #avail == 0 then
-		if os.clock() - lastServerHop > 20 then
-			lastServerHop = os.clock()
-			local ok, servers = pcall(function() return ServersRemotes.GetServers:InvokeServer("All", "All") end)
+		if os.clock() - DSHState.lastServerHop > 20 then
+			DSHState.lastServerHop = os.clock()
+			local ok, servers = pcall(function() return DSHRemotes.ServersRemotes.GetServers:InvokeServer("All", "All") end)
 			if ok and type(servers) == "table" then
 				local best, bestScore = nil, -1
 				for _, s in ipairs(servers) do
@@ -818,29 +819,29 @@ local function trySelectCountry()
 				end
 				if best then
 					BotStatus.phase = "hopping server"
-					publishStatus()
+					DSHUtil.publishStatus()
 					pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, best.serverId, LocalPlayer) end)
 				end
 			end
 		end
 		return
 	end
-	if selectionCandidate and selectionCandidate.Parent == Countries and selectionCandidate.Value == nil and getAttr(selectionCandidate, "isDead") ~= true then
+	if DSHState.selectionCandidate and DSHState.selectionCandidate.Parent == Countries and DSHState.selectionCandidate.Value == nil and DSHUtil.getAttr(DSHState.selectionCandidate, "isDead") ~= true then
 	else
-		selectionCandidate = avail[1].obj
+		DSHState.selectionCandidate = avail[1].obj
 	end
-	if not selectionCandidate then return end
-	BotStatus.phase = "selecting " .. selectionCandidate.Name
-	publishStatus()
-	fire(PlayerRemotes.CountrySelected, selectionCandidate.Name)
-	markAction()
-	selectionCandidate = nil
+	if not DSHState.selectionCandidate then return end
+	BotStatus.phase = "selecting " .. DSHState.selectionCandidate.Name
+	DSHUtil.publishStatus()
+	DSHUtil.fire(DSHRemotes.PlayerRemotes.CountrySelected, DSHState.selectionCandidate.Name)
+	DSHUtil.markAction()
+	DSHState.selectionCandidate = nil
 end
 
 local function getMyCountry()
 	local holder = LocalPlayer:FindFirstChild("Country")
 	local country = holder and holder.Value
-	if country and country:IsA("ObjectValue") and country.Parent == Countries and getAttr(country, "isDead") ~= true then
+	if country and country:IsA("ObjectValue") and country.Parent == Countries and DSHUtil.getAttr(country, "isDead") ~= true then
 		return country
 	end
 	return nil
@@ -851,34 +852,34 @@ end
 -- ============================================================================
 local function getAllowedColors(country)
 	local allowed = {}
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) == "Color3" then allowed[myColor:ToHex()] = true end
-	local diplomacy = getChild(country, "Diplomacy")
+	local diplomacy = DSHUtil.getChild(country, "Diplomacy")
 	if diplomacy then
 		for _, folderName in ipairs({ "Enemies", "Allies", "Puppets" }) do
-			local folder = getChild(diplomacy, folderName)
+			local folder = DSHUtil.getChild(diplomacy, folderName)
 			if folder then
 				for _, v in ipairs(folder:GetChildren()) do
 					if v:IsA("ObjectValue") and v.Value then
-						local c = getAttr(v.Value, "color")
+						local c = DSHUtil.getAttr(v.Value, "color")
 						if typeof(c) == "Color3" then allowed[c:ToHex()] = true end
 					end
 				end
 			end
 		end
 	end
-	for _, t in ipairs(getMapCache().tiles) do
-		local hex = tileColorHex(t)
-		if hex ~= "" and colorToCountry[hex] == nil then allowed[hex] = true end
+	for _, t in ipairs(DSHMap.getMapCache().tiles) do
+		local hex = DSHMap.tileColorHex(t)
+		if hex ~= "" and DSHMap.colorToCountry[hex] == nil then allowed[hex] = true end
 	end
 	return allowed
 end
 
 local function findNavalPath(fromTile, toTile, allowed)
 	if not fromTile or not toTile or fromTile == toTile then return nil end
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	if not cache.adj[fromTile] or not cache.adj[toTile] then return nil end
-	if not isSea(fromTile) then return nil end
+	if not DSHMap.isSea(fromTile) then return nil end
 	local prev = { [fromTile] = false }
 	local queue = { fromTile }
 	local head = 1
@@ -894,8 +895,8 @@ local function findNavalPath(fromTile, toTile, allowed)
 			if prev[n] == nil then
 				local isTarget = (n == toTile)
 				local passable
-				if isTarget then passable = isSea(n) or allowed[tileColorHex(n)] == true
-				else passable = isSea(n) end
+				if isTarget then passable = DSHMap.isSea(n) or allowed[DSHMap.tileColorHex(n)] == true
+				else passable = DSHMap.isSea(n) end
 				if passable then prev[n] = current; queue[#queue + 1] = n end
 			end
 		end
@@ -908,10 +909,10 @@ end
 -- ============================================================================
 local function getDiplomacySets(country)
 	local enemies, allies, puppets, truces, justifications = {}, {}, {}, {}, {}
-	local diplomacy = getChild(country, "Diplomacy")
+	local diplomacy = DSHUtil.getChild(country, "Diplomacy")
 	if not diplomacy then return enemies, allies, puppets, truces, justifications end
 	local function collect(folderName, target)
-		local folder = getChild(diplomacy, folderName)
+		local folder = DSHUtil.getChild(diplomacy, folderName)
 		if not folder then return end
 		for _, v in ipairs(folder:GetChildren()) do
 			if v:IsA("ObjectValue") then target[v.Name] = v end
@@ -932,7 +933,7 @@ local function enemyNames(country)
 	local enemies = getDiplomacySets(country)
 	local list = {}
 	for name, obj in pairs(enemies) do
-		if obj.Value == nil or getAttr(obj.Value, "isDead") ~= true then list[#list + 1] = name end
+		if obj.Value == nil or DSHUtil.getAttr(obj.Value, "isDead") ~= true then list[#list + 1] = name end
 	end
 	table.sort(list)
 	return list
@@ -942,24 +943,24 @@ local function isFriendlyName(country, name)
 	if name == country.Name then return true end
 	local _, allies, puppets = getDiplomacySets(country)
 	if allies[name] or puppets[name] then return true end
-	local other = countryByName[name]
-	if other and getAttr(other, "puppetOf") == country.Name then return true end
-	local suzerain = getAttr(country, "puppetOf")
+	local other = DSHMap.countryByName[name]
+	if other and DSHUtil.getAttr(other, "puppetOf") == country.Name then return true end
+	local suzerain = DSHUtil.getAttr(country, "puppetOf")
 	if suzerain and (name == suzerain) then return true end
 	return false
 end
 
 local function getBorderCountries(country)
 	local result = {}
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return result end
 	local myHex = myColor:ToHex()
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	for _, tile in ipairs(cache.tiles) do
-		if not isSea(tile) and tileColorHex(tile) == myHex then
+		if not DSHMap.isSea(tile) and DSHMap.tileColorHex(tile) == myHex then
 			for _, n in ipairs(cache.adj[tile] or {}) do
-				if not isSea(n) then
-					local other = tileCountryName(n)
+				if not DSHMap.isSea(n) then
+					local other = DSHMap.tileCountryName(n)
 					if other and other ~= country.Name then result[other] = true end
 				end
 			end
@@ -970,9 +971,9 @@ end
 
 local function countryPower(obj)
 	if not obj then return 0 end
-	return (getAttr(obj, "divisions", 0) or 0) * 4
-		+ (getAttr(obj, "factories", 0) or 0)
-		+ (getAttr(obj, "tileCount", 0) or 0) / 10
+	return (DSHUtil.getAttr(obj, "divisions", 0) or 0) * 4
+		+ (DSHUtil.getAttr(obj, "factories", 0) or 0)
+		+ (DSHUtil.getAttr(obj, "tileCount", 0) or 0) / 10
 end
 
 local pickWarTarget, getPrepareTarget
@@ -984,7 +985,7 @@ local PLANE_NAMES = { "CAS I", "CAS II", "Fighter I", "Fighter II", "Bomber I", 
 local MISSILE_NAMES = { "Short-Range Missiles", "Intermediate-Range Missile", "Intercontinental Missile" }
 
 local function hasAnyAirfield(country)
-	local cities = getChild(country, "Cities")
+	local cities = DSHUtil.getChild(country, "Cities")
 	if not cities then return false end
 	for _, city in ipairs(cities:GetChildren()) do
 		if city:FindFirstChild("Airfield") then return true end
@@ -993,7 +994,7 @@ local function hasAnyAirfield(country)
 end
 
 local function computeProductionWeights(country)
-	local items = getChild(country, "ProductionItems")
+	local items = DSHUtil.getChild(country, "ProductionItems")
 	if not items then return {} end
 	local weights = {}
 	local function addWeight(name, weight)
@@ -1003,11 +1004,11 @@ local function computeProductionWeights(country)
 	local function stockOf(name)
 		local item = items:FindFirstChild(name)
 		if not item then return 0 end
-		return getAttr(item, "stock", 0) or 0
+		return DSHUtil.getAttr(item, "stock", 0) or 0
 	end
 	local function fillFactor(item, baseWeight)
-		local maxStock = getAttr(item, "maxStock", math.huge)
-		local stock = getAttr(item, "stock", 0) or 0
+		local maxStock = DSHUtil.getAttr(item, "maxStock", math.huge)
+		local stock = DSHUtil.getAttr(item, "stock", 0) or 0
 		if type(maxStock) == "number" and maxStock < 1e12 then
 			if stock >= maxStock - 1e-4 then return 0 end
 			return baseWeight * math.clamp(1 - stock / maxStock, 0.15, 1)
@@ -1079,10 +1080,10 @@ end
 -- ============================================================================
 local TAX_PER_CG_FACTORY = 35
 local MAX_CG_SHARE = 0.6
-local budgetState = { lastProfit = nil, lastAt = -100, targetShare = nil }
+ DSHState.budgetState = { lastProfit = nil, lastAt = -100, targetShare = nil }
 
 local function economyInfo(country)
-	local eco = getChild(country, "Economy")
+	local eco = DSHUtil.getChild(country, "Economy")
 	if not eco then return nil end
 	local function num(name)
 		local v = eco:FindFirstChild(name)
@@ -1092,7 +1093,7 @@ local function economyInfo(country)
 	local tax = num("Consumer Goods Tax Income")
 	local military = num("Military Personnel Expenses")
 	local navy = num("Navy Expenses") or 0
-	local profit = getAttr(eco, "profit", nil)
+	local profit = DSHUtil.getAttr(eco, "profit", nil)
 	if type(profit) ~= "number" then
 		if tax and military then profit = tax - military - navy else return nil end
 	end
@@ -1100,18 +1101,18 @@ local function economyInfo(country)
 end
 
 local getEligibleTechs
-local cheapestTechCache = { t = -100, country = nil, price = nil }
+ DSHState.cheapestTechCache = { t = -100, country = nil, price = nil }
 
 local function budgetAdjustedWeights(country, weights)
-	local items = getChild(country, "ProductionItems")
+	local items = DSHUtil.getChild(country, "ProductionItems")
 	local cg = items and items:FindFirstChild("Consumer Goods")
 	if not cg then return weights end
 	local info = economyInfo(country)
 	if not info then return weights end
-	local factories = getAttr(country, "factories", 0) or 0
+	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
 	if factories <= 0 then return weights end
 	local margin = Config.MoneyMargin or 400
-	local money = getAttr(country, "money", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	if money < 0 then margin += math.min(2500, -money / 40) end
 	-- Save up for the next big purchase: the cheapest eligible technology and,
 	-- while at war, our first warships. A higher daily profit target raises the
@@ -1119,8 +1120,8 @@ local function budgetAdjustedWeights(country, weights)
 	local savingsNeed = 0
 	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechs then
 		local cheapest = nil
-		if cheapestTechCache.country == country and (os.clock() - cheapestTechCache.t) < 3 then
-			cheapest = cheapestTechCache.price
+		if DSHState.cheapestTechCache.country == country and (os.clock() - DSHState.cheapestTechCache.t) < 3 then
+			cheapest = DSHState.cheapestTechCache.price
 		else
 			local ok, list, _, freeSlots = pcall(getEligibleTechs, country)
 			if ok and type(list) == "table" and (freeSlots or 0) > 0 then
@@ -1128,9 +1129,9 @@ local function budgetAdjustedWeights(country, weights)
 					if not techInfo.purchased and (cheapest == nil or techInfo.price < cheapest) then cheapest = techInfo.price end
 				end
 			end
-			cheapestTechCache.t = os.clock()
-			cheapestTechCache.country = country
-			cheapestTechCache.price = cheapest
+			DSHState.cheapestTechCache.t = os.clock()
+			DSHState.cheapestTechCache.country = country
+			DSHState.cheapestTechCache.price = cheapest
 		end
 		if cheapest then
 			local need = cheapest + 5000 - money
@@ -1140,8 +1141,8 @@ local function budgetAdjustedWeights(country, weights)
 	local atWarNow = #enemyNames(country) > 0
 	local prepNavy = not atWarNow and getPrepareTarget ~= nil and getPrepareTarget(country) ~= nil
 	if Config.AutoNavy and Config.NavyShare > 0 and (atWarNow or prepNavy) then
-		local techs = getChild(country, "Techs")
-		local navy = getChild(country, "Navy")
+		local techs = DSHUtil.getChild(country, "Techs")
+		local navy = DSHUtil.getChild(country, "Navy")
 		if techs and navy then
 			local warships, transports = 0, 0
 			local fleetsFolder = navy:FindFirstChild("Fleets")
@@ -1152,14 +1153,14 @@ local function budgetAdjustedWeights(country, weights)
 					if ships then
 						for _, ship in ipairs(ships:GetChildren()) do
 							if ship:IsA("ObjectValue") then
-								local st = tostring(getAttr(ship, "shipType"))
+								local st = tostring(DSHUtil.getAttr(ship, "shipType"))
 								if not string.find(st, "Transport") then warships += 1 else transports += 1 end
 							end
 						end
 					end
 				end
 			end
-			local cities = getChild(country, "Cities")
+			local cities = DSHUtil.getChild(country, "Cities")
 			if cities then
 				for _, city in ipairs(cities:GetChildren()) do
 					local port = city:FindFirstChild("Port")
@@ -1167,7 +1168,7 @@ local function budgetAdjustedWeights(country, weights)
 					if docked then
 						for _, ship in ipairs(docked:GetChildren()) do
 							if ship:IsA("ObjectValue") then
-								local st = tostring(getAttr(ship, "shipType"))
+								local st = tostring(DSHUtil.getAttr(ship, "shipType"))
 								if not string.find(st, "Transport") then warships += 1 else transports += 1 end
 							end
 						end
@@ -1175,22 +1176,22 @@ local function budgetAdjustedWeights(country, weights)
 				end
 			end
 			local dTech = techs:FindFirstChild("Destroyer I")
-			if dTech and getAttr(dTech, "progress", 0) == 1 and warships < 2 then
-				local price = getAttr(dTech, "unitPrice", 0) or 0
-				if price <= 0 then price = getAttr(dTech, "price", 0) or 55000 end
-				if NavyCommon and NavyCommon.GetShipPrice then
-					local ok2, p = pcall(NavyCommon.GetShipPrice, dTech, navy)
+			if dTech and DSHUtil.getAttr(dTech, "progress", 0) == 1 and warships < 2 then
+				local price = DSHUtil.getAttr(dTech, "unitPrice", 0) or 0
+				if price <= 0 then price = DSHUtil.getAttr(dTech, "price", 0) or 55000 end
+				if DSHModules.NavyCommon and DSHModules.NavyCommon.GetShipPrice then
+					local ok2, p = pcall(DSHModules.NavyCommon.GetShipPrice, dTech, navy)
 					if ok2 and type(p) == "number" then price = p end
 				end
 				local need = price + 8000 - money
 				if need > savingsNeed then savingsNeed = need end
 			end
 			local tTech = techs:FindFirstChild("Transport Ship II") or techs:FindFirstChild("Transport Ship I")
-			if tTech and getAttr(tTech, "progress", 0) == 1 and transports < 6 then
-				local price = getAttr(tTech, "unitPrice", 0) or 0
-				if price <= 0 then price = getAttr(tTech, "price", 0) or 30000 end
-				if NavyCommon and NavyCommon.GetShipPrice then
-					local ok2, p = pcall(NavyCommon.GetShipPrice, tTech, navy)
+			if tTech and DSHUtil.getAttr(tTech, "progress", 0) == 1 and transports < 6 then
+				local price = DSHUtil.getAttr(tTech, "unitPrice", 0) or 0
+				if price <= 0 then price = DSHUtil.getAttr(tTech, "price", 0) or 30000 end
+				if DSHModules.NavyCommon and DSHModules.NavyCommon.GetShipPrice then
+					local ok2, p = pcall(DSHModules.NavyCommon.GetShipPrice, tTech, navy)
 					if ok2 and type(p) == "number" then price = p end
 				end
 				local need = price + 6000 - money
@@ -1204,14 +1205,14 @@ local function budgetAdjustedWeights(country, weights)
 		margin += math.clamp(savingsNeed / 6 * scale, 0, capSave)
 	end
 	local clock = os.clock()
-	local actualShare = getAttr(cg, "factoriesValue", 0) or 0
-	if budgetState.targetShare == nil or info.profit ~= budgetState.lastProfit or (clock - budgetState.lastAt) >= 20 then
+	local actualShare = DSHUtil.getAttr(cg, "factoriesValue", 0) or 0
+	if DSHState.budgetState.targetShare == nil or info.profit ~= DSHState.budgetState.lastProfit or (clock - DSHState.budgetState.lastAt) >= 20 then
 		local target = actualShare + (margin - info.profit) / (TAX_PER_CG_FACTORY * factories)
-		budgetState.targetShare = math.clamp(target, 0.02, MAX_CG_SHARE)
-		budgetState.lastProfit = info.profit
-		budgetState.lastAt = clock
+		DSHState.budgetState.targetShare = math.clamp(target, 0.02, MAX_CG_SHARE)
+		DSHState.budgetState.lastProfit = info.profit
+		DSHState.budgetState.lastAt = clock
 	end
-	local share = budgetState.targetShare
+	local share = DSHState.budgetState.targetShare
 	local othersSum = 0
 	for item, w in pairs(weights) do
 		if item ~= cg then othersSum += w end
@@ -1225,18 +1226,18 @@ local function budgetAdjustedWeights(country, weights)
 end
 
 local function affordableDivisions(country)
-	local factories = getAttr(country, "factories", 0) or 0
+	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
 	if factories <= 0 then return nil end
 	local info = economyInfo(country)
 	if not info then return nil end
-	local divisions = getAttr(country, "divisions", 0) or 0
+	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
 	local upkeepPer = 50
 	if divisions > 0 and info.military > 0 then
 		local per = info.military / divisions
 		if per > 1 then upkeepPer = per end
 	end
 	local cg = country.ProductionItems and country.ProductionItems:FindFirstChild("Consumer Goods")
-	local cgFactories = cg and (getAttr(cg, "factories", 0) or 0) or 0
+	local cgFactories = cg and (DSHUtil.getAttr(cg, "factories", 0) or 0) or 0
 	local base = math.max(0, info.tax - cgFactories * TAX_PER_CG_FACTORY)
 	local maxTax = base + factories * MAX_CG_SHARE * TAX_PER_CG_FACTORY
 	local margin = math.max(200, Config.MoneyMargin or 400)
@@ -1244,81 +1245,81 @@ local function affordableDivisions(country)
 end
 
 local function managerProduction(country)
-	local items = getChild(country, "ProductionItems")
+	local items = DSHUtil.getChild(country, "ProductionItems")
 	if not items then return end
 	local children = items:GetChildren()
 	local currentSum = 0
-	for _, item in ipairs(children) do currentSum += getAttr(item, "factoriesValue", 0) or 0 end
+	for _, item in ipairs(children) do currentSum += DSHUtil.getAttr(item, "factoriesValue", 0) or 0 end
 	local target = computeProductionWeights(country)
 	target = budgetAdjustedWeights(country, target)
 	for _, item in ipairs(children) do
-		local current = getAttr(item, "factoriesValue", 0) or 0
+		local current = DSHUtil.getAttr(item, "factoriesValue", 0) or 0
 		local normalizedCurrent = currentSum > 0 and current / currentSum or 0
 		local wanted = target[item] or 0
 		if math.abs(normalizedCurrent - wanted) > 0.03 then
-			if canCall("prod_" .. item.Name, 3) then
-				fire(ProductionRemotes.SetProductionPercentage, item, wanted)
-				markAction()
+			if DSHUtil.canCall("prod_" .. item.Name, 3) then
+				DSHUtil.fire(DSHRemotes.ProductionRemotes.SetProductionPercentage, item, wanted)
+				DSHUtil.markAction()
 			end
 		end
 	end
 end
 
 local function queueCount(instance, queueAttr, startAttr)
-	local q = getAttr(instance, queueAttr)
+	local q = DSHUtil.getAttr(instance, queueAttr)
 	if type(q) == "number" then return math.max(0, math.floor(q)) end
-	if getAttr(instance, startAttr) then return 1 end
+	if DSHUtil.getAttr(instance, startAttr) then return 1 end
 	return 0
 end
 
 local getResearchWish
 
 local function managerCities(country)
-	local cities = getChild(country, "Cities")
-	local techs = getChild(country, "Techs")
+	local cities = DSHUtil.getChild(country, "Cities")
+	local techs = DSHUtil.getChild(country, "Techs")
 	if not cities or not techs then return end
-	local money = getAttr(country, "money", 0) or 0
-	local manpower = getAttr(country, "manpower", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
+	local manpower = DSHUtil.getAttr(country, "manpower", 0) or 0
 	local queuedFactories = 0
 	for _, city in ipairs(cities:GetChildren()) do
 		queuedFactories += queueCount(city, "factoryBuildQueue", "factoryBuildStart")
 	end
-	local countryFactories = getAttr(country, "factories", 0) or 0
-	local factoryPrice = getAttr(techs, "factoryPrice", 0) or 0
-	local factoryPriceMult = getAttr(techs, "factoryPriceMultiplier", 0) or 0
-	local factoryTotalMult = getAttr(techs, "factoryTotalPriceMultiplier", 0) or 0
-	local factoryManpower = getAttr(techs, "factoryManpowerPrice", 0) or 0
-	local defensePrice = getAttr(techs, "cityDefensesPrice", 0) or 0
-	local defensePriceMult = getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
+	local countryFactories = DSHUtil.getAttr(country, "factories", 0) or 0
+	local factoryPrice = DSHUtil.getAttr(techs, "factoryPrice", 0) or 0
+	local factoryPriceMult = DSHUtil.getAttr(techs, "factoryPriceMultiplier", 0) or 0
+	local factoryTotalMult = DSHUtil.getAttr(techs, "factoryTotalPriceMultiplier", 0) or 0
+	local factoryManpower = DSHUtil.getAttr(techs, "factoryManpowerPrice", 0) or 0
+	local defensePrice = DSHUtil.getAttr(techs, "cityDefensesPrice", 0) or 0
+	local defensePriceMult = DSHUtil.getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local reserve = math.max(0, Config.ReserveMoney)
 
 	local bestCity, bestCost = nil, math.huge
 	for _, city in ipairs(cities:GetChildren()) do
-		local factories = getAttr(city, "factories", 0) or 0
-		local maxFactories = getAttr(city, "maxFactories", 0) or 0
+		local factories = DSHUtil.getAttr(city, "factories", 0) or 0
+		local maxFactories = DSHUtil.getAttr(city, "maxFactories", 0) or 0
 		local q = queueCount(city, "factoryBuildQueue", "factoryBuildStart")
 		if factories + q < maxFactories then
 			local cost = factoryPrice * (1 + (factories + q) * factoryPriceMult + (countryFactories + queuedFactories) * factoryTotalMult)
 			if cost < bestCost then bestCity, bestCost = city, cost end
 		end
 	end
-	if bestCity and money >= bestCost + reserve + wish and manpower >= factoryManpower + 500 and canCall("factoryBuy", 1.5) then
-		fire(CitiesRemotes.PurchaseFactory, bestCity); markAction(); money -= bestCost; manpower -= factoryManpower
+	if bestCity and money >= bestCost + reserve + wish and manpower >= factoryManpower + 500 and DSHUtil.canCall("factoryBuy", 1.5) then
+		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseFactory, bestCity); DSHUtil.markAction(); money -= bestCost; manpower -= factoryManpower
 	end
 
 	local bestDefCity, bestDefCost = nil, math.huge
 	for _, city in ipairs(cities:GetChildren()) do
-		local defenses = getAttr(city, "defenses", 0) or 0
-		local maxDefenses = getAttr(city, "maxDefenses", 0) or 0
+		local defenses = DSHUtil.getAttr(city, "defenses", 0) or 0
+		local maxDefenses = DSHUtil.getAttr(city, "maxDefenses", 0) or 0
 		local q = queueCount(city, "defenseBuildQueue", "defenseBuildStart")
 		if defenses + q < maxDefenses then
 			local cost = defensePrice * (1 + (defenses + q) * defensePriceMult)
 			if cost < bestDefCost then bestDefCity, bestDefCost = city, cost end
 		end
 	end
-	if bestDefCity and money >= bestDefCost + reserve + wish and canCall("defenseBuy", 2) then
-		fire(CitiesRemotes.PurchaseDefense, bestDefCity); markAction()
+	if bestDefCity and money >= bestDefCost + reserve + wish and DSHUtil.canCall("defenseBuy", 2) then
+		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseDefense, bestDefCity); DSHUtil.markAction()
 	end
 end
 
@@ -1352,11 +1353,11 @@ local TECH_PRIORITY = {
 
 local function isTechDone(country, name)
 	local tech = country.Techs and country.Techs:FindFirstChild(name)
-	return tech ~= nil and getAttr(tech, "progress", 0) == 1
+	return tech ~= nil and DSHUtil.getAttr(tech, "progress", 0) == 1
 end
 
 local function techRequirementsMet(country, name)
-	local info = ResearchCommon and ResearchCommon.techs and ResearchCommon.techs[name]
+	local info = DSHModules.ResearchCommon and DSHModules.ResearchCommon.techs and DSHModules.ResearchCommon.techs[name]
 	if not info then return true end
 	for _, req in ipairs(info.required or {}) do
 		if not isTechDone(country, req) then return false end
@@ -1365,8 +1366,8 @@ local function techRequirementsMet(country, name)
 end
 
 getEligibleTechs = function(country)
-	local techs = getChild(country, "Techs")
-	local slots = getChild(country, "ResearchSlots")
+	local techs = DSHUtil.getChild(country, "Techs")
+	local slots = DSHUtil.getChild(country, "ResearchSlots")
 	if not techs or not slots then return {}, {}, 0 end
 	local inProgress = {}
 	local freeSlots = 0
@@ -1377,17 +1378,17 @@ getEligibleTechs = function(country)
 	local list = {}
 	if freeSlots <= 0 then return list, inProgress, freeSlots end
 	for _, tech in ipairs(techs:GetChildren()) do
-		if tech:IsA("ObjectValue") and getAttr(tech, "progress", 0) < 1 and not inProgress[tech.Name] then
+		if tech:IsA("ObjectValue") and DSHUtil.getAttr(tech, "progress", 0) < 1 and not inProgress[tech.Name] then
 			local name = tech.Name
 			if techRequirementsMet(country, name) then
 				local blocked = false
-				if ResearchCommon then
-					if ResearchCommon.GetTechBlockReason then blocked = ResearchCommon.GetTechBlockReason(name) ~= nil end
-					if not blocked and ResearchCommon.GetFacilityBlockReason then blocked = ResearchCommon.GetFacilityBlockReason(name, country) ~= nil end
+				if DSHModules.ResearchCommon then
+					if DSHModules.ResearchCommon.GetTechBlockReason then blocked = DSHModules.ResearchCommon.GetTechBlockReason(name) ~= nil end
+					if not blocked and DSHModules.ResearchCommon.GetFacilityBlockReason then blocked = DSHModules.ResearchCommon.GetFacilityBlockReason(name, country) ~= nil end
 				end
 				if not blocked then
-					local purchased = getAttr(tech, "purchased") == true
-					local price = getAttr(tech, "price", 0) or 0
+					local purchased = DSHUtil.getAttr(tech, "purchased") == true
+					local price = DSHUtil.getAttr(tech, "price", 0) or 0
 					list[#list + 1] = { tech = tech, name = name, price = price, purchased = purchased }
 				end
 			end
@@ -1427,22 +1428,22 @@ local function managerResearch(country)
 	end)
 	for _, info in ipairs(rest) do ordered[#ordered + 1] = info end
 
-	local money = getAttr(country, "money", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local reserve = 2000 + math.floor((100 - Config.ResearchShare) * 40)
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
 		if not info.purchased then
-			if money >= info.price + reserve and canCall("techBuy", 1.5) then
-				local ok = invoke(ResearchRemotes.TryPurchaseTech, info.tech)
+			if money >= info.price + reserve and DSHUtil.canCall("techBuy", 1.5) then
+				local ok = DSHUtil.invoke(DSHRemotes.ResearchRemotes.TryPurchaseTech, info.tech)
 				if ok then info.purchased = true; money -= info.price end
 			end
 		end
 		if info.purchased and not inProgress[info.name] then
-			if canCall("researchStart_" .. info.name, 1) then
-				fire(ResearchRemotes.StartResearch, info.tech)
+			if DSHUtil.canCall("researchStart_" .. info.name, 1) then
+				DSHUtil.fire(DSHRemotes.ResearchRemotes.StartResearch, info.tech)
 				inProgress[info.name] = true
 				freeSlots -= 1
-				markAction()
+				DSHUtil.markAction()
 			end
 		end
 	end
@@ -1457,37 +1458,37 @@ local FOCUS_KEYWORDS = {
 
 local function focusScore(focus)
 	local text = string.lower(focus.Name)
-	local lines = jdec(getAttr(focus, "effectLines"), nil)
+	local lines = DSHUtil.jdec(DSHUtil.getAttr(focus, "effectLines"), nil)
 	if type(lines) == "table" then
 		for _, line in ipairs(lines) do text = text .. " " .. string.lower(tostring(line)) end
 	end
-	local tooltip = getAttr(focus, "tooltipDescription")
+	local tooltip = DSHUtil.getAttr(focus, "tooltipDescription")
 	if type(tooltip) == "string" then text = text .. " " .. string.lower(tooltip) end
 	local score = 0
 	for _, keyword in ipairs(FOCUS_KEYWORDS) do
 		if string.find(text, string.lower(keyword), 1, true) then score += 1 end
 	end
-	score -= (getAttr(focus, "ppCost", 0) or 0) / 200
+	score -= (DSHUtil.getAttr(focus, "ppCost", 0) or 0) / 200
 	return score
 end
 
 local function stabilityInfo(country)
-	local gov = getChild(country, "Government")
-	local stability = getAttr(gov, "stability", 60) or 60
-	local target = getAttr(gov, "stabilityTarget", stability) or stability
+	local gov = DSHUtil.getChild(country, "Government")
+	local stability = DSHUtil.getAttr(gov, "stability", 60) or 60
+	local target = DSHUtil.getAttr(gov, "stabilityTarget", stability) or stability
 	local tension = 0
-	if CivilWarCommon and CivilWarCommon.GetTension then
-		local ok, t = pcall(CivilWarCommon.GetTension, country)
+	if DSHModules.CivilWarCommon and DSHModules.CivilWarCommon.GetTension then
+		local ok, t = pcall(DSHModules.CivilWarCommon.GetTension, country)
 		if ok and type(t) == "number" then tension = t end
 	end
 	local oppSupport = 0
-	if StabilityCommon and StabilityCommon.GetStrongestOpposition then
-		local ok, _, sup = pcall(StabilityCommon.GetStrongestOpposition, country)
+	if DSHModules.StabilityCommon and DSHModules.StabilityCommon.GetStrongestOpposition then
+		local ok, _, sup = pcall(DSHModules.StabilityCommon.GetStrongestOpposition, country)
 		if ok and type(sup) == "number" then oppSupport = sup end
 	end
 	local ops = 0
-	if StabilityCommon and StabilityCommon.GetForeignOperations then
-		local ok, list = pcall(StabilityCommon.GetForeignOperations, country)
+	if DSHModules.StabilityCommon and DSHModules.StabilityCommon.GetForeignOperations then
+		local ok, list = pcall(DSHModules.StabilityCommon.GetForeignOperations, country)
 		if ok and type(list) == "table" then ops = #list end
 	end
 	return stability, target, tension, oppSupport, ops
@@ -1504,16 +1505,16 @@ end
 local function stabilityPPReserve(country)
 	local reserve = 25
 	if stabilityDanger(country) then reserve = 95 end
-	local suzerain = getAttr(country, "puppetOf")
+	local suzerain = DSHUtil.getAttr(country, "puppetOf")
 	if suzerain then
 		local needPP = 200
-		if DiplomacyCommon and DiplomacyCommon.GetBreakFreeCosts then
-			local ok, a = pcall(DiplomacyCommon.GetBreakFreeCosts, country)
+		if DSHModules.DiplomacyCommon and DSHModules.DiplomacyCommon.GetBreakFreeCosts then
+			local ok, a = pcall(DSHModules.DiplomacyCommon.GetBreakFreeCosts, country)
 			if ok and type(a) == "number" then needPP = a end
 		end
 		local locked = false
-		if DiplomacyCommon and DiplomacyCommon.IsInPuppetIntegrationPeriod then
-			local ok, r = pcall(DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
+		if DSHModules.DiplomacyCommon and DSHModules.DiplomacyCommon.IsInPuppetIntegrationPeriod then
+			local ok, r = pcall(DSHModules.DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
 			if ok then locked = r == true end
 		end
 		if not locked and needPP > reserve then reserve = needPP end
@@ -1522,63 +1523,63 @@ local function stabilityPPReserve(country)
 end
 
 local function managerGovernment(country)
-	local gov = getChild(country, "Government")
+	local gov = DSHUtil.getChild(country, "Government")
 	if not gov then return end
-	local focuses = getChild(gov, "Focuses")
+	local focuses = DSHUtil.getChild(gov, "Focuses")
 	if not focuses then return end
-	local current = jdec(getAttr(gov, "currentFocuses"), {})
+	local current = DSHUtil.jdec(DSHUtil.getAttr(gov, "currentFocuses"), {})
 	if type(current) ~= "table" then current = {} end
 	if #current > 0 then return end
 	for _, focus in ipairs(focuses:GetChildren()) do
-		local progress = getAttr(focus, "progress", 0) or 0
+		local progress = DSHUtil.getAttr(focus, "progress", 0) or 0
 		if focus:IsA("ObjectValue") and progress > 0 and progress < 1 then return end
 	end
-	if not canCall("focusStart", 4) then return end
-	local pp = getAttr(country, "politicalPower", 0) or 0
+	if not DSHUtil.canCall("focusStart", 4) then return end
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
 	local best, bestScore = nil, -math.huge
 	for _, focus in ipairs(focuses:GetChildren()) do
-		if focus:IsA("ObjectValue") and getAttr(focus, "progress", 0) < 1 then
-			local required = jdec(getAttr(focus, "required"), {})
+		if focus:IsA("ObjectValue") and DSHUtil.getAttr(focus, "progress", 0) < 1 then
+			local required = DSHUtil.jdec(DSHUtil.getAttr(focus, "required"), {})
 			local ok = true
 			for _, reqName in ipairs(required) do
 				local reqFocus = focuses:FindFirstChild(reqName)
-				if not reqFocus or getAttr(reqFocus, "progress", 0) ~= 1 then ok = false; break end
+				if not reqFocus or DSHUtil.getAttr(reqFocus, "progress", 0) ~= 1 then ok = false; break end
 			end
-			local cost = getAttr(focus, "ppCost", 0) or 0
+			local cost = DSHUtil.getAttr(focus, "ppCost", 0) or 0
 			if ok and pp >= cost + 10 + stabilityPPReserve(country) then
 				local score = focusScore(focus)
 				if score > bestScore then best, bestScore = focus, score end
 			end
 		end
 	end
-	if best then invoke(GovernmentRemotes.TryStartFocus, best); markAction() end
+	if best then DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStartFocus, best); DSHUtil.markAction() end
 end
 
 local function managerPolicies(country)
-	if not PoliciesCommon then return end
-	local gov = getChild(country, "Government")
+	if not DSHModules.PoliciesCommon then return end
+	local gov = DSHUtil.getChild(country, "Government")
 	if not gov then return end
-	local pp = getAttr(country, "politicalPower", 0) or 0
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
 	local stability, target, tension, oppSupport, ops = stabilityInfo(country)
 	local enemies = enemyNames(country)
 	local atWar = #enemies > 0
 	local active = {}
-	if PoliciesCommon.GetActiveLaws then
-		local ok, laws = pcall(PoliciesCommon.GetActiveLaws, country)
+	if DSHModules.PoliciesCommon.GetActiveLaws then
+		local ok, laws = pcall(DSHModules.PoliciesCommon.GetActiveLaws, country)
 		if ok and type(laws) == "table" then active = laws end
 	end
 	local reserve = stabilityPPReserve(country)
 	local function tryEnact(categoryId, lawId)
 		if active[categoryId] == lawId then return end
-		if not canCall("policy_" .. categoryId, 6) then return end
+		if not DSHUtil.canCall("policy_" .. categoryId, 6) then return end
 		local blockReason = nil
-		if PoliciesCommon.GetEnactBlockReason then
-			local ok, reason = pcall(PoliciesCommon.GetEnactBlockReason, country, categoryId, lawId)
+		if DSHModules.PoliciesCommon.GetEnactBlockReason then
+			local ok, reason = pcall(DSHModules.PoliciesCommon.GetEnactBlockReason, country, categoryId, lawId)
 			if ok then blockReason = reason end
 		end
 		if blockReason then return end
-		local ok, r = invoke(GovernmentRemotes.TryEnactPolicy, categoryId, lawId)
-		if r ~= false then markAction() end
+		local ok, r = DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryEnactPolicy, categoryId, lawId)
+		if r ~= false then DSHUtil.markAction() end
 	end
 	local conscription = active.Conscription
 	-- Conscription laws cost stability: only escalate when the country is calm.
@@ -1597,25 +1598,25 @@ local function managerPolicies(country)
 	end
 	if (stability < 34 or tension > 0) and pp >= 150 + 10 then
 		if active.PublicOrder ~= "MartialLaw" then
-			local crackdownActive = StabilityCommon and StabilityCommon.IsDecisionActive and StabilityCommon.IsDecisionActive(country, "Crackdown", now())
+			local crackdownActive = DSHModules.StabilityCommon and DSHModules.StabilityCommon.IsDecisionActive and DSHModules.StabilityCommon.IsDecisionActive(country, "Crackdown", DSHUtil.now())
 			if not crackdownActive then tryEnact("PublicOrder", "MartialLaw") end
 		end
 	end
 end
 
 local function managerStability(country)
-	if not StabilityCommon then return end
-	local pp = getAttr(country, "politicalPower", 0) or 0
+	if not DSHModules.StabilityCommon then return end
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
 	local stability, target, tension, oppSupport, ops = stabilityInfo(country)
 	BotStatus.stability = math.floor(stability)
 	BotStatus.tension = math.floor(tension)
-	local serverNow = now()
+	local serverNow = DSHUtil.now()
 	local crackdownCost = 75
-	if StabilityCommon.GetDecisionPPCost then
-		local ok, c = pcall(StabilityCommon.GetDecisionPPCost, country, "Crackdown")
+	if DSHModules.StabilityCommon.GetDecisionPPCost then
+		local ok, c = pcall(DSHModules.StabilityCommon.GetDecisionPPCost, country, "Crackdown")
 		if ok and type(c) == "number" then crackdownCost = c end
 	end
-	local crackdownActive = StabilityCommon.IsDecisionActive(country, "Crackdown", serverNow)
+	local crackdownActive = DSHModules.StabilityCommon.IsDecisionActive(country, "Crackdown", serverNow)
 	-- Crackdown ends every foreign operation against us, blocks uprisings and
 	-- adds +15..20 stability for 3 minutes: use it as soon as stability starts
 	-- sliding, unrest tension appears or a hostile operation is detected.
@@ -1625,38 +1626,38 @@ local function managerStability(country)
 		or (oppSupport >= 25 and stability < 55)
 		or (ops > 0 and stability < 60)
 	if needCrackdown and not crackdownActive and pp >= crackdownCost + 10 then
-		if canCall("decision_crackdown", 5) and StabilityCommon.GetDecisionCooldownLeft(country, "Crackdown", serverNow) <= 0 then
-			invoke(GovernmentRemotes.TryStabilityDecision, "Crackdown"); markAction()
+		if DSHUtil.canCall("decision_crackdown", 5) and DSHModules.StabilityCommon.GetDecisionCooldownLeft(country, "Crackdown", serverNow) <= 0 then
+			DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStabilityDecision, "Crackdown"); DSHUtil.markAction()
 		end
 	end
 	if ops > 0 and pp >= 40 + 10 then
-		if canCall("decision_counterintel", 5) and not StabilityCommon.IsDecisionActive(country, "CounterIntelligence", serverNow) then
-			if StabilityCommon.GetDecisionCooldownLeft(country, "CounterIntelligence", serverNow) <= 0 then
-				invoke(GovernmentRemotes.TryStabilityDecision, "CounterIntelligence"); markAction()
+		if DSHUtil.canCall("decision_counterintel", 5) and not DSHModules.StabilityCommon.IsDecisionActive(country, "CounterIntelligence", serverNow) then
+			if DSHModules.StabilityCommon.GetDecisionCooldownLeft(country, "CounterIntelligence", serverNow) <= 0 then
+				DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStabilityDecision, "CounterIntelligence"); DSHUtil.markAction()
 			end
 		end
 	end
 end
 
 local function managerOperations(country)
-	if not StabilityCommon or not StabilityCommon.Operations then return end
+	if not DSHModules.StabilityCommon or not DSHModules.StabilityCommon.Operations then return end
 	if Config.Aggression < 30 and #enemyNames(country) == 0 then return end
 	if stabilityDanger(country) then return end
-	local pp = getAttr(country, "politicalPower", 0) or 0
-	local money = getAttr(country, "money", 0) or 0
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local targets = {}
 	for _, name in ipairs(enemies) do
-		local obj = countryByName[name]
-		if obj and getAttr(obj, "isDead") ~= true then targets[#targets + 1] = obj end
+		local obj = DSHMap.countryByName[name]
+		if obj and DSHUtil.getAttr(obj, "isDead") ~= true then targets[#targets + 1] = obj end
 	end
 	if #targets == 0 then
 		local border = getBorderCountries(country)
 		local best, bestPower = nil, -1
 		for name in pairs(border) do
-			local obj = countryByName[name]
-			if obj and not isFriendlyName(country, name) and getAttr(obj, "isDead") ~= true and getAttr(obj, "puppetOf") == nil then
+			local obj = DSHMap.countryByName[name]
+			if obj and not isFriendlyName(country, name) and DSHUtil.getAttr(obj, "isDead") ~= true and DSHUtil.getAttr(obj, "puppetOf") == nil then
 				local power = countryPower(obj)
 				if power > bestPower then best, bestPower = obj, power end
 			end
@@ -1664,21 +1665,21 @@ local function managerOperations(country)
 		if best then targets[1] = best end
 	end
 	for _, target in ipairs(targets) do
-		if StabilityCommon.GetOperationBlockReason then
-			local ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "Propaganda")
-			if ok and reason == nil and pp >= 40 + 15 and money >= 20000 + 30000 + wish and canCall("op_prop_" .. target.Name, 25) then
-				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "Propaganda")
-				if r then pp -= 40; money -= 20000; markAction() end
+		if DSHModules.StabilityCommon.GetOperationBlockReason then
+			local ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "Propaganda")
+			if ok and reason == nil and pp >= 40 + 15 and money >= 20000 + 30000 + wish and DSHUtil.canCall("op_prop_" .. target.Name, 25) then
+				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "Propaganda")
+				if r then pp -= 40; money -= 20000; DSHUtil.markAction() end
 			end
-			ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "FundParty")
-			if ok and reason == nil and pp >= 30 + 15 and money >= 15000 + 30000 + wish and canCall("op_fund_" .. target.Name, 30) then
-				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "FundParty")
-				if r then pp -= 30; money -= 15000; markAction() end
+			ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "FundParty")
+			if ok and reason == nil and pp >= 30 + 15 and money >= 15000 + 30000 + wish and DSHUtil.canCall("op_fund_" .. target.Name, 30) then
+				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "FundParty")
+				if r then pp -= 30; money -= 15000; DSHUtil.markAction() end
 			end
-			ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "Coup")
-			if ok and reason == nil and pp >= 150 + 15 and money >= 100000 + 30000 + wish and canCall("op_coup_" .. target.Name, 40) then
-				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "Coup")
-				if r then pp -= 150; money -= 100000; markAction() end
+			ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "Coup")
+			if ok and reason == nil and pp >= 150 + 15 and money >= 100000 + 30000 + wish and DSHUtil.canCall("op_coup_" .. target.Name, 40) then
+				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "Coup")
+				if r then pp -= 150; money -= 100000; DSHUtil.markAction() end
 			end
 		end
 	end
@@ -1688,16 +1689,16 @@ local function hasActiveTruce(country, targetName)
 	local _, _, _, truces = getDiplomacySets(country)
 	local truce = truces[targetName]
 	if not truce then return false end
-	local expiration = getAttr(truce, "expirationTime")
-	if type(expiration) == "number" and expiration <= now() then return false end
+	local expiration = DSHUtil.getAttr(truce, "expirationTime")
+	if type(expiration) == "number" and expiration <= DSHUtil.now() then return false end
 	return true
 end
 
 local function justificationActive(just)
 	if not just then return false end
-	if getAttr(just, "completed") ~= true then return true end
-	local expiration = getAttr(just, "expirationTime")
-	if type(expiration) == "number" then return expiration > now() end
+	if DSHUtil.getAttr(just, "completed") ~= true then return true end
+	local expiration = DSHUtil.getAttr(just, "expirationTime")
+	if type(expiration) == "number" then return expiration > DSHUtil.now() end
 	return true
 end
 
@@ -1706,13 +1707,13 @@ end
 local function getTargetCountry(country)
 	local name = Config.TargetCountry
 	if type(name) ~= "string" or name == "" then return nil end
-	local obj = countryByName[name]
+	local obj = DSHMap.countryByName[name]
 	if not obj then
 		local resolved = DeepSeekResolveCountry(name)
-		if resolved then name = resolved; obj = countryByName[name] end
+		if resolved then name = resolved; obj = DSHMap.countryByName[name] end
 	end
-	if not obj or obj == country or getAttr(obj, "isDead") == true then return nil end
-	if (getAttr(obj, "tileCount", 0) or 0) <= 0 then return nil end
+	if not obj or obj == country or DSHUtil.getAttr(obj, "isDead") == true then return nil end
+	if (DSHUtil.getAttr(obj, "tileCount", 0) or 0) <= 0 then return nil end
 	if isFriendlyName(country, name) then return nil end
 	return obj, name
 end
@@ -1720,10 +1721,10 @@ end
 local function explicitTargetIsFriendly(country)
 	local raw = Config.TargetCountry
 	if type(raw) ~= "string" or raw == "" or raw == "Auto" then return false end
-	local obj = countryByName[raw]
+	local obj = DSHMap.countryByName[raw]
 	if not obj then
 		local resolved = DeepSeekResolveCountry(raw)
-		if resolved then raw = resolved; obj = countryByName[raw] end
+		if resolved then raw = resolved; obj = DSHMap.countryByName[raw] end
 	end
 	if not obj or obj == country then return false end
 	return isFriendlyName(country, raw)
@@ -1733,22 +1734,22 @@ pickWarTarget = function(country)
 	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
 	local border = getBorderCountries(country)
 	local neighbours = {}
-	local rawNeighbours = getAttr(country, "neighbours")
+	local rawNeighbours = DSHUtil.getAttr(country, "neighbours")
 	if type(rawNeighbours) == "string" then
-		local list = jdec(rawNeighbours, {})
+		local list = DSHUtil.jdec(rawNeighbours, {})
 		if type(list) == "table" then for _, name in ipairs(list) do neighbours[name] = true end end
 	end
 	local myPower = countryPower(country)
 	local best, bestScore = nil, -math.huge
-	for name, obj in pairs(countryByName) do
+	for name, obj in pairs(DSHMap.countryByName) do
 		if obj and name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
-			and not isFriendlyName(country, name) and getAttr(obj, "isDead") ~= true
-			and (getAttr(obj, "tileCount", 0) or 0) > 0
+			and not isFriendlyName(country, name) and DSHUtil.getAttr(obj, "isDead") ~= true
+			and (DSHUtil.getAttr(obj, "tileCount", 0) or 0) > 0
 			and not hasActiveTruce(country, name) and not justificationActive(justifications[name]) then
 			local power = countryPower(obj)
 			local score = (myPower - power)
 			if border[name] then score += 140 elseif neighbours[name] then score += 20 end
-			if getAttr(obj, "puppetOf") ~= nil then score -= 1000 end
+			if DSHUtil.getAttr(obj, "puppetOf") ~= nil then score -= 1000 end
 			if obj.Value == nil then score += 25 else score -= 40 end
 			if power > myPower * 1.35 then score -= 180 end
 			if Config.Aggression > 60 then score += (myPower - power) * 0.5 end
@@ -1762,22 +1763,22 @@ end
 -- otherwise the best automatic war target. Preparation happens at peace:
 -- troops march to the front, forts and forward airfields are built, planes and
 -- ships are produced, and only then the war justification starts.
-local prepareTargetCache = { t = -1000, country = nil, obj = nil, name = nil }
+ DSHState.prepareTargetCache = { t = -1000, country = nil, obj = nil, name = nil }
 getPrepareTarget = function(country)
 	if Config.PrepareWar == false then
 		return getTargetCountry(country)
 	end
 	local explicit, explicitName = getTargetCountry(country)
 	if not explicit and explicitTargetIsFriendly(country) then
-		prepareTargetCache.t = os.clock(); prepareTargetCache.country = country; prepareTargetCache.obj = nil; prepareTargetCache.name = nil
+		DSHState.prepareTargetCache.t = os.clock(); DSHState.prepareTargetCache.country = country; DSHState.prepareTargetCache.obj = nil; DSHState.prepareTargetCache.name = nil
 		return nil, nil
 	end
-	local cached = prepareTargetCache.obj
-	if prepareTargetCache.country == country and cached and cached.Parent
-		and getAttr(cached, "isDead") ~= true and (getAttr(cached, "tileCount", 0) or 0) > 0
-		and not isFriendlyName(country, prepareTargetCache.name) then
+	local cached = DSHState.prepareTargetCache.obj
+	if DSHState.prepareTargetCache.country == country and cached and cached.Parent
+		and DSHUtil.getAttr(cached, "isDead") ~= true and (DSHUtil.getAttr(cached, "tileCount", 0) or 0) > 0
+		and not isFriendlyName(country, DSHState.prepareTargetCache.name) then
 		if not explicit or explicit == cached then
-			return cached, prepareTargetCache.name
+			return cached, DSHState.prepareTargetCache.name
 		end
 	end
 	local obj, name
@@ -1787,10 +1788,10 @@ getPrepareTarget = function(country)
 		obj = pickWarTarget(country)
 		name = obj and obj.Name or nil
 	end
-	prepareTargetCache.t = os.clock()
-	prepareTargetCache.country = country
-	prepareTargetCache.obj = obj
-	prepareTargetCache.name = name
+	DSHState.prepareTargetCache.t = os.clock()
+	DSHState.prepareTargetCache.country = country
+	DSHState.prepareTargetCache.obj = obj
+	DSHState.prepareTargetCache.name = name
 	return obj, name
 end
 
@@ -1799,8 +1800,8 @@ local function getStagingTargets(country)
 	if #enemyNames(country) == 0 then
 		local _, _, _, _, justifications = getDiplomacySets(country)
 		for name, just in pairs(justifications) do
-			local target = countryByName[name]
-			if target and getAttr(target, "isDead") ~= true and not isFriendlyName(country, name) and justificationActive(just) then
+			local target = DSHMap.countryByName[name]
+			if target and DSHUtil.getAttr(target, "isDead") ~= true and not isFriendlyName(country, name) and justificationActive(just) then
 				staging[name] = true
 				list[#list + 1] = name
 			end
@@ -1849,16 +1850,16 @@ local function blockAlliance(name)
 end
 
 local function isUserStartedWar(name)
-	return Config.RespectManualDiplomacy ~= false and lastCall.diplo.userStartedWars[name] == true
+	return Config.RespectManualDiplomacy ~= false and DSHState.lastCall.diplo.userStartedWars[name] == true
 end
 
 local function hasActiveUserWar(country)
 	if Config.RespectManualDiplomacy == false or not country then return false end
 	local enemies = getDiplomacySets(country)
 	for name in pairs(enemies) do
-		if not lastCall.diplo.botDeclaredAt[name] then lastCall.diplo.userStartedWars[name] = true end
+		if not DSHState.lastCall.diplo.botDeclaredAt[name] then DSHState.lastCall.diplo.userStartedWars[name] = true end
 	end
-	for name in pairs(lastCall.diplo.userStartedWars) do
+	for name in pairs(DSHState.lastCall.diplo.userStartedWars) do
 		if enemies[name] then return true end
 	end
 	return false
@@ -1876,25 +1877,25 @@ local function allianceRequestAllowed(country, requester)
 	return true
 end
 
-local prepInfoCache = { t = -1000, country = nil, info = nil }
+ DSHState.prepInfoCache = { t = -1000, country = nil, info = nil }
 local function getPreparationInfo(country)
-	if prepInfoCache.country == country and (os.clock() - prepInfoCache.t) < 5 then
-		return prepInfoCache.info
+	if DSHState.prepInfoCache.country == country and (os.clock() - DSHState.prepInfoCache.t) < 5 then
+		return DSHState.prepInfoCache.info
 	end
 	local targetObj, targetName = getPrepareTarget(country)
 	if not targetObj or not targetName then
-		prepInfoCache.t = os.clock(); prepInfoCache.country = country; prepInfoCache.info = nil
+		DSHState.prepInfoCache.t = os.clock(); DSHState.prepInfoCache.country = country; DSHState.prepInfoCache.info = nil
 		return nil
 	end
-	local myDiv = getAttr(country, "divisions", 0) or 0
-	local theirDiv = getAttr(targetObj, "divisions", 0) or 0
+	local myDiv = DSHUtil.getAttr(country, "divisions", 0) or 0
+	local theirDiv = DSHUtil.getAttr(targetObj, "divisions", 0) or 0
 	local needDiv = 0
 	local myPower = countryPower(country)
 	local theirPower = math.max(1, countryPower(targetObj))
-	local cache = getMapCache()
-	local myColor = getAttr(country, "color")
+	local cache = DSHMap.getMapCache()
+	local myColor = DSHUtil.getAttr(country, "color")
 	local myHex = typeof(myColor) == "Color3" and myColor:ToHex() or nil
-	local targetColor = getAttr(targetObj, "color")
+	local targetColor = DSHUtil.getAttr(targetObj, "color")
 	local targetHex = typeof(targetColor) == "Color3" and targetColor:ToHex() or nil
 	local targetLand = {}
 	local capacity = 0
@@ -1903,12 +1904,12 @@ local function getPreparationInfo(country)
 	if cache.tiles and myHex then
 		local frontier = {}
 		for _, tile in ipairs(cache.tiles) do
-			if not isSea(tile) then
-				local hex = tileColorHex(tile)
+			if not DSHMap.isSea(tile) then
+				local hex = DSHMap.tileColorHex(tile)
 				if targetHex and hex == targetHex then targetLand[tile] = true end
 				if targetHex and hex == myHex then
 					for _, n in ipairs(cache.adj[tile] or {}) do
-						if not isSea(n) and tileColorHex(n) == targetHex then frontier[tile] = true; break end
+						if not DSHMap.isSea(n) and DSHMap.tileColorHex(n) == targetHex then frontier[tile] = true; break end
 					end
 				end
 			end
@@ -1918,8 +1919,8 @@ local function getPreparationInfo(country)
 			local foreignHere = false
 			for _, child in ipairs(tile:GetChildren()) do
 				if child:IsA("Model") then
-					local mc = getAttr(child, "country")
-					local cc = getAttr(child, "color")
+					local mc = DSHUtil.getAttr(child, "country")
+					local cc = DSHUtil.getAttr(child, "color")
 					local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
 					if mc == country.Name or chex == myHex then ownHere += 1 else foreignHere = true end
 				end
@@ -1934,14 +1935,14 @@ local function getPreparationInfo(country)
 		for tile in pairs(frontier) do
 			nearFront[tile] = true
 			for _, n in ipairs(cache.adj[tile] or {}) do
-				if not isSea(n) and tileColorHex(n) == myHex then nearFront[n] = true end
+				if not DSHMap.isSea(n) and DSHMap.tileColorHex(n) == myHex then nearFront[n] = true end
 			end
 		end
 		for tile in pairs(nearFront) do
 			for _, child in ipairs(tile:GetChildren()) do
 				if child:IsA("Model") then
-					local mc = getAttr(child, "country")
-					local cc = getAttr(child, "color")
+					local mc = DSHUtil.getAttr(child, "country")
+					local cc = DSHUtil.getAttr(child, "color")
 					local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
 					if mc == country.Name or chex == myHex then staged += 1 end
 				end
@@ -1952,7 +1953,7 @@ local function getPreparationInfo(country)
 	local armyReady = true
 	local stagedReady = total == 0 or capacity == 0 or staged >= stagedNeed
 	local airfieldCount, airReady = 0, false
-	local cities = getChild(country, "Cities")
+	local cities = DSHUtil.getChild(country, "Cities")
 	local map = cache.map
 	if cities and map then
 		local targetTiles = {}
@@ -1962,7 +1963,7 @@ local function getPreparationInfo(country)
 			if af then
 				airfieldCount += 1
 				if not airReady then
-					local t = map:FindFirstChild(tostring(getAttr(city, "tileName") or ""))
+					local t = map:FindFirstChild(tostring(DSHUtil.getAttr(city, "tileName") or ""))
 					if t then
 						local pos = t.Position
 						local best = math.huge
@@ -1985,7 +1986,7 @@ local function getPreparationInfo(country)
 		airfieldCount = airfieldCount, airReady = airReady,
 		ready = armyReady and stagedReady,
 	}
-	prepInfoCache.t = os.clock(); prepInfoCache.country = country; prepInfoCache.info = info
+	DSHState.prepInfoCache.t = os.clock(); DSHState.prepInfoCache.country = country; DSHState.prepInfoCache.info = info
 	return info
 end
 
@@ -1996,34 +1997,34 @@ end
 local function managerDiplomacy(country)
 	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
 	local nowClock = os.clock()
-	for name, t in pairs(lastCall.diplo.botDeclaredAt) do
-		if not enemies[name] and (nowClock - t) > 10 then lastCall.diplo.botDeclaredAt[name] = nil end
+	for name, t in pairs(DSHState.lastCall.diplo.botDeclaredAt) do
+		if not enemies[name] and (nowClock - t) > 10 then DSHState.lastCall.diplo.botDeclaredAt[name] = nil end
 	end
-	for name in pairs(lastCall.diplo.userStartedWars) do
-		if not enemies[name] then lastCall.diplo.userStartedWars[name] = nil end
+	for name in pairs(DSHState.lastCall.diplo.userStartedWars) do
+		if not enemies[name] then DSHState.lastCall.diplo.userStartedWars[name] = nil end
 	end
 	for name in pairs(enemies) do
-		if not lastCall.diplo.botDeclaredAt[name] then lastCall.diplo.userStartedWars[name] = true end
+		if not DSHState.lastCall.diplo.botDeclaredAt[name] then DSHState.lastCall.diplo.userStartedWars[name] = true end
 	end
 	local uw = {}
 	for name in pairs(enemies) do
-		if lastCall.diplo.userStartedWars[name] then uw[#uw + 1] = name end
+		if DSHState.lastCall.diplo.userStartedWars[name] then uw[#uw + 1] = name end
 	end
 	table.sort(uw)
 	BotStatus.userWars = table.concat(uw, ",")
-	for name in pairs(lastCall.diplo.lastAllies) do
+	for name in pairs(DSHState.lastCall.diplo.lastAllies) do
 		if not allies[name] then
-			local obj = countryByName[name]
-			if obj and getAttr(obj, "isDead") ~= true and not enemies[name] and not puppets[name]
-				and (getAttr(obj, "tileCount", 0) or 0) > 0 then
+			local obj = DSHMap.countryByName[name]
+			if obj and DSHUtil.getAttr(obj, "isDead") ~= true and not enemies[name] and not puppets[name]
+				and (DSHUtil.getAttr(obj, "tileCount", 0) or 0) > 0 then
 				blockAlliance(name)
 			end
 		end
 	end
-	table.clear(lastCall.diplo.lastAllies)
-	for name in pairs(allies) do lastCall.diplo.lastAllies[name] = true end
-	local pp = getAttr(country, "politicalPower", 0) or 0
-	local money = getAttr(country, "money", 0) or 0
+	table.clear(DSHState.lastCall.diplo.lastAllies)
+	for name in pairs(allies) do DSHState.lastCall.diplo.lastAllies[name] = true end
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local stability, stabilityTarget, tension, oppSupport, foreignOps = stabilityInfo(country)
 	local ppReserve = stabilityPPReserve(country)
 	local myPower = countryPower(country)
@@ -2036,12 +2037,12 @@ local function managerDiplomacy(country)
 		BotStatus.note = ""
 	end
 	for name, just in pairs(justifications) do
-		local target = countryByName[name]
-		if target and getAttr(target, "isDead") ~= true and not enemies[name] then
-			local completed = getAttr(just, "completed") == true
-			local expiration = getAttr(just, "expirationTime")
-			local expired = type(expiration) == "number" and expiration <= now()
-			if completed and not expired and canCall("declare_" .. name, 3) then
+		local target = DSHMap.countryByName[name]
+		if target and DSHUtil.getAttr(target, "isDead") ~= true and not enemies[name] then
+			local completed = DSHUtil.getAttr(just, "completed") == true
+			local expiration = DSHUtil.getAttr(just, "expirationTime")
+			local expired = type(expiration) == "number" and expiration <= DSHUtil.now()
+			if completed and not expired and DSHUtil.canCall("declare_" .. name, 3) then
 				if stability >= 45 and stabilityTarget >= 40 then
 					-- Declare only after preparation: enough divisions and troops
 					-- already lined up on the target border.
@@ -2054,8 +2055,8 @@ local function managerDiplomacy(country)
 						ready = true
 					end
 					if ready then
-						local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
-						if ok then lastCall.diplo.botDeclaredAt[name] = os.clock(); lastCall.diplo.userStartedWars[name] = nil; markAction() end
+						local ok = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryDeclareWar, target)
+						if ok then DSHState.lastCall.diplo.botDeclaredAt[name] = os.clock(); DSHState.lastCall.diplo.userStartedWars[name] = nil; DSHUtil.markAction() end
 					end
 				end
 			end
@@ -2092,126 +2093,126 @@ local function managerDiplomacy(country)
 		local minTarget = chosenTarget and 40 or 45
 		if prepared and stability >= minStab and stabilityTarget >= minTarget and pp >= 60 + ppReserve then
 			local cost = 50
-			if DiplomacyCommon and DiplomacyCommon.GetJustificationCosts then
-				local ok, ppCost = pcall(DiplomacyCommon.GetJustificationCosts, country, justifyTarget)
+			if DSHModules.DiplomacyCommon and DSHModules.DiplomacyCommon.GetJustificationCosts then
+				local ok, ppCost = pcall(DSHModules.DiplomacyCommon.GetJustificationCosts, country, justifyTarget)
 				if ok and type(ppCost) == "number" then cost = ppCost end
 			end
-			if pp >= cost + 15 + ppReserve and canCall("justify_" .. justifyTarget.Name, 5) then
-				local ok = invoke(DiplomacyRemotes.TryJustifyWar, justifyTarget)
-				if ok then markAction() end
+			if pp >= cost + 15 + ppReserve and DSHUtil.canCall("justify_" .. justifyTarget.Name, 5) then
+				local ok = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryJustifyWar, justifyTarget)
+				if ok then DSHUtil.markAction() end
 			end
 		end
 	end
 
-	local diplomacy = getChild(country, "Diplomacy")
-	local requests = diplomacy and getChild(diplomacy, "AllianceRequests")
+	local diplomacy = DSHUtil.getChild(country, "Diplomacy")
+	local requests = diplomacy and DSHUtil.getChild(diplomacy, "AllianceRequests")
 	local currentReq = {}
 	if requests then
 		for _, v in ipairs(requests:GetChildren()) do
 			if v:IsA("ObjectValue") then
 				local name = v.Name
 				currentReq[name] = true
-				local rec = lastCall.diplo.pendingAllianceRequests[name]
+				local rec = DSHState.lastCall.diplo.pendingAllianceRequests[name]
 				if not rec then
 					rec = { accepted = false, seenAt = os.clock() }
-					lastCall.diplo.pendingAllianceRequests[name] = rec
+					DSHState.lastCall.diplo.pendingAllianceRequests[name] = rec
 				end
 				if Config.AutoAcceptAlliance ~= false and not rec.accepted then
-					local requester = v.Value or countryByName[name]
-					if requester and allianceRequestAllowed(country, requester) and canCall("allyreq_" .. name, 5) then
-						fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
+					local requester = v.Value or DSHMap.countryByName[name]
+					if requester and allianceRequestAllowed(country, requester) and DSHUtil.canCall("allyreq_" .. name, 5) then
+						DSHUtil.fire(DSHRemotes.DiplomacyRemotes.AllianceRequestResponse, requester, true)
 						rec.accepted = true
-						markAction()
+						DSHUtil.markAction()
 					end
 				end
 			end
 		end
 	end
-	for name, rec in pairs(lastCall.diplo.pendingAllianceRequests) do
+	for name, rec in pairs(DSHState.lastCall.diplo.pendingAllianceRequests) do
 		if not currentReq[name] then
 			if not rec.accepted then
 				local enemiesNow, alliesNow = getDiplomacySets(country)
 				if not alliesNow[name] and not enemiesNow[name] then
-					local obj = countryByName[name]
-					if obj and getAttr(obj, "isDead") ~= true then blockAlliance(name) end
+					local obj = DSHMap.countryByName[name]
+					if obj and DSHUtil.getAttr(obj, "isDead") ~= true then blockAlliance(name) end
 				end
 			end
-			lastCall.diplo.pendingAllianceRequests[name] = nil
+			DSHState.lastCall.diplo.pendingAllianceRequests[name] = nil
 		end
 	end
 
 	if Config.AutoAlliance then
-		local allianceCost = getAttr(getChild(country, "Government"), "allianceRequestPPCost", 10) or 10
-		if pp >= allianceCost + 30 + ppReserve and canCall("allyRequest", 20) then
-			local gov = getChild(country, "Government")
-			local myIdeology = getAttr(gov, "ideology")
+		local allianceCost = DSHUtil.getAttr(DSHUtil.getChild(country, "Government"), "allianceRequestPPCost", 10) or 10
+		if pp >= allianceCost + 30 + ppReserve and DSHUtil.canCall("allyRequest", 20) then
+			local gov = DSHUtil.getChild(country, "Government")
+			local myIdeology = DSHUtil.getAttr(gov, "ideology")
 			local candidates = {}
-			for name, obj in pairs(countryByName) do
+			for name, obj in pairs(DSHMap.countryByName) do
 				if name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
-					and not justifications[name] and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
+					and not justifications[name] and DSHUtil.getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
 					and not isFriendlyName(country, name) and not isPlannedWarTarget(country, name)
-					and not allianceBlocked(name) and lastCall.diplo.pendingAllianceRequests[name] == nil
-					and not (lastCall.diplo.botAllianceAskedAt[name] and (os.clock() - lastCall.diplo.botAllianceAskedAt[name]) < 300) then
-					local otherGov = getChild(obj, "Government")
-					if getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
+					and not allianceBlocked(name) and DSHState.lastCall.diplo.pendingAllianceRequests[name] == nil
+					and not (DSHState.lastCall.diplo.botAllianceAskedAt[name] and (os.clock() - DSHState.lastCall.diplo.botAllianceAskedAt[name]) < 300) then
+					local otherGov = DSHUtil.getChild(obj, "Government")
+					if DSHUtil.getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
 				end
 			end
 			table.sort(candidates, function(a, b) return countryPower(a) > countryPower(b) end)
 			local target = candidates[1]
-			if target and canCall("allyTry_" .. target.Name, 45) then
-				local ok = invoke(DiplomacyRemotes.TryRequestAlliance, target)
-				if ok then lastCall.diplo.botAllianceAskedAt[target.Name] = os.clock() end
+			if target and DSHUtil.canCall("allyTry_" .. target.Name, 45) then
+				local ok = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryRequestAlliance, target)
+				if ok then DSHState.lastCall.diplo.botAllianceAskedAt[target.Name] = os.clock() end
 			end
 		end
 	end
 
 	local enemyList = enemyNames(country)
-	if #enemyList > 0 and countKeys(allies) > 0 and canCall("callAllies", 45) then
-		local targetObj = countryByName[enemyList[1]]
-		if targetObj then fire(DiplomacyRemotes.AllianceCallToWar, targetObj) end
+	if #enemyList > 0 and countKeys(allies) > 0 and DSHUtil.canCall("callAllies", 45) then
+		local targetObj = DSHMap.countryByName[enemyList[1]]
+		if targetObj then DSHUtil.fire(DSHRemotes.DiplomacyRemotes.AllianceCallToWar, targetObj) end
 	end
 
 	local wantPeace = stability < 45 or stabilityTarget < 40 or tension > 0 or foreignOps > 0
 	for _, name in ipairs(enemyList) do
-		local target = countryByName[name]
-		if target and not isUserStartedWar(name) and canCall("peaceOffer_" .. name, 60) then
+		local target = DSHMap.countryByName[name]
+		if target and not isUserStartedWar(name) and DSHUtil.canCall("peaceOffer_" .. name, 60) then
 			local enemyPower = countryPower(target)
 			if wantPeace or myPower < enemyPower * 0.55 then
 				local treaty = { money = 0, manpower = 0, puppet = false, takeTiles = {}, giveTiles = {}, treatyType = "Peace" }
-				invoke(DiplomacyRemotes.TrySendTreaty, target, treaty)
+				DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TrySendTreaty, target, treaty)
 			end
 		end
 	end
 
-	local suzerain = getAttr(country, "puppetOf")
-	if suzerain and canCall("breakFree", 15) then
+	local suzerain = DSHUtil.getAttr(country, "puppetOf")
+	if suzerain and DSHUtil.canCall("breakFree", 15) then
 		local locked = false
-		if DiplomacyCommon and DiplomacyCommon.IsInPuppetIntegrationPeriod then
-			local ok, r = pcall(DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
+		if DSHModules.DiplomacyCommon and DSHModules.DiplomacyCommon.IsInPuppetIntegrationPeriod then
+			local ok, r = pcall(DSHModules.DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
 			if ok then locked = r == true end
 		end
 		if not locked then
 			local needPP, needMoney, needManpower = 0, 0, 0
-			if DiplomacyCommon and DiplomacyCommon.GetBreakFreeCosts then
-				local ok, a, b, c = pcall(DiplomacyCommon.GetBreakFreeCosts, country)
+			if DSHModules.DiplomacyCommon and DSHModules.DiplomacyCommon.GetBreakFreeCosts then
+				local ok, a, b, c = pcall(DSHModules.DiplomacyCommon.GetBreakFreeCosts, country)
 				if ok then
 					needPP = tonumber(a) or 0
 					needMoney = tonumber(b) or 0
 					needManpower = tonumber(c) or 0
 				end
 			end
-			if pp >= needPP and money >= needMoney and (getAttr(country, "manpower", 0) or 0) >= needManpower then
-				local ok, r = invoke(DiplomacyRemotes.TryBreakFree)
-				if ok and r then markAction() end
+			if pp >= needPP and money >= needMoney and (DSHUtil.getAttr(country, "manpower", 0) or 0) >= needManpower then
+				local ok, r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryBreakFree)
+				if ok and r then DSHUtil.markAction() end
 			end
 		end
 	end
 
-	local formables = getChild(country, "Formables")
-	if formables and canCall("formableCheck", 20) then
+	local formables = DSHUtil.getChild(country, "Formables")
+	if formables and DSHUtil.canCall("formableCheck", 20) then
 		for _, f in ipairs(formables:GetChildren()) do
-			if getAttr(f, "Ready") == true and getAttr(f, "Formed") ~= true then
-				invoke(GovernmentRemotes.TryFormCountry, f.Name); break
+			if DSHUtil.getAttr(f, "Ready") == true and DSHUtil.getAttr(f, "Formed") ~= true then
+				DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryFormCountry, f.Name); break
 			end
 		end
 	end
@@ -2221,27 +2222,27 @@ local function managerDiplomacy(country)
 end
 
 local function classCounts(country)
-	local army = getChild(country, "Army")
-	local classes = army and getChild(army, "Classes")
+	local army = DSHUtil.getChild(country, "Army")
+	local classes = army and DSHUtil.getChild(army, "Classes")
 	local result = {}
 	if not classes then return result end
 	for _, class in ipairs(classes:GetChildren()) do
 		result[class.Name] = {
 			obj = class,
-			count = getAttr(class, "count", 0) or 0,
-			target = getAttr(class, "target", 0) or 0,
-			baseCost = getAttr(class, "baseCost", 2000) or 2000,
-			costIncrease = getAttr(class, "costIncrease", 1.15) or 1.15,
+			count = DSHUtil.getAttr(class, "count", 0) or 0,
+			target = DSHUtil.getAttr(class, "target", 0) or 0,
+			baseCost = DSHUtil.getAttr(class, "baseCost", 2000) or 2000,
+			costIncrease = DSHUtil.getAttr(class, "costIncrease", 1.15) or 1.15,
 		}
 	end
 	return result
 end
 
 local function managerArmyTargets(country)
-	local army = getChild(country, "Army")
+	local army = DSHUtil.getChild(country, "Army")
 	if not army then return end
 	local classes = classCounts(country)
-	local factories = getAttr(country, "factories", 0) or 0
+	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
 	local staging = getStagingTargets(country)
 	local warPrep = next(staging) ~= nil and 1.3 or 1
 	local goal = math.clamp(math.floor(factories * (0.5 + Config.ArmyBudgetShare / 100 * 1.5) * warPrep), 12, 200)
@@ -2249,7 +2250,7 @@ local function managerArmyTargets(country)
 	if #warEnemies > 0 then
 		local enemyPower, myPower = 0, math.max(1, countryPower(country))
 		for _, name in ipairs(warEnemies) do
-			local obj = countryByName[name]
+			local obj = DSHMap.countryByName[name]
 			if obj then enemyPower += math.max(1, countryPower(obj)) end
 		end
 		local pressure = math.clamp(enemyPower / myPower, 0.7, 1.6)
@@ -2257,7 +2258,7 @@ local function managerArmyTargets(country)
 	end
 	local targetObj = getPrepareTarget(country)
 	if targetObj then
-		local targetDivs = getAttr(targetObj, "divisions", 0) or 0
+		local targetDivs = DSHUtil.getAttr(targetObj, "divisions", 0) or 0
 		local need = math.floor(targetDivs * 1.4 + 6 + 0.5)
 		if need > goal then goal = need end
 		goal = math.clamp(goal, 12, 200)
@@ -2266,10 +2267,10 @@ local function managerArmyTargets(country)
 	if affordable then
 		goal = math.min(goal, math.max(12, affordable))
 	end
-	local money = getAttr(country, "money", 0) or 0
-	local manpower = getAttr(country, "manpower", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
+	local manpower = DSHUtil.getAttr(country, "manpower", 0) or 0
 	local canAffordManpower = manpower >= 10000
-	local divisions = getAttr(country, "divisions", 0) or 0
+	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local ratio = {
 		Infantry = Config.RatioInfantry / 100,
@@ -2285,46 +2286,46 @@ local function managerArmyTargets(country)
 			local maximum = math.max(info.target, info.count)
 			local cost = (1 + (info.costIncrease - 1) * maximum) * info.baseCost
 			if currentTarget < desired and money >= cost + 4500 + wish and canAffordManpower then
-				if canCall("armyTarget_" .. name, 2.5) then
-					local ok, result = invoke(ArmyRemotes.TryIncreaseTarget, info.obj)
-					if ok and result then money -= cost; raised += 1; markAction() end
+				if DSHUtil.canCall("armyTarget_" .. name, 2.5) then
+					local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryIncreaseTarget, info.obj)
+					if ok and result then money -= cost; raised += 1; DSHUtil.markAction() end
 				end
 			elseif currentTarget > desired + 4 and info.count < currentTarget then
-				if canCall("armyReduce_" .. name, 15) then fire(ArmyRemotes.DescreaseTarget, info.obj) end
+				if DSHUtil.canCall("armyReduce_" .. name, 15) then DSHUtil.fire(DSHRemotes.ArmyRemotes.DescreaseTarget, info.obj) end
 			end
 		end
 	end
 	if manpower < 10000 then
-		local bonusBase = getAttr(army, "bonusBasePrice", 4000) or 4000
-		local bonusCoef = getAttr(army, "bonusCoef", 0.4) or 0.4
+		local bonusBase = DSHUtil.getAttr(army, "bonusBasePrice", 4000) or 4000
+		local bonusCoef = DSHUtil.getAttr(army, "bonusCoef", 0.4) or 0.4
 		local price = (1 + (divisions + manpower / 10000) * bonusCoef) * bonusBase
-		if money >= price + 12000 + wish and canCall("buyManpower", 5) then
-			local ok, result = invoke(ArmyRemotes.TryBuyManpower)
-			if ok and result then markAction() end
+		if money >= price + 12000 + wish and DSHUtil.canCall("buyManpower", 5) then
+			local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryBuyManpower)
+			if ok and result then DSHUtil.markAction() end
 		end
 	end
 end
 
-local moveFallback = false
+ DSHState.moveFallback = false
 
 local function setupArmyGroups(country)
-	local army = getChild(country, "Army")
+	local army = DSHUtil.getChild(country, "Army")
 	if not army then return end
-	local groups = getChild(army, "Armies")
+	local groups = DSHUtil.getChild(army, "Armies")
 	if not groups then return end
-	local maxArmies = getAttr(army, "maxArmies", 7) or 7
-	local divisions = getAttr(country, "divisions", 0) or 0
+	local maxArmies = DSHUtil.getAttr(army, "maxArmies", 7) or 7
+	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
 	local desiredGroups = math.clamp(math.ceil(divisions / 10), 1, maxArmies)
 	local groupList = {}
 	for _, g in ipairs(groups:GetChildren()) do if g:IsA("Folder") then groupList[#groupList + 1] = g end end
-	if #groupList < desiredGroups and canCall("addArmy", 6) then fire(ArmyRemotes.AddArmy); markAction(); return end
+	if #groupList < desiredGroups and DSHUtil.canCall("addArmy", 6) then DSHUtil.fire(DSHRemotes.ArmyRemotes.AddArmy); DSHUtil.markAction(); return end
 	local enemies = enemyNames(country)
 	local atWar = #enemies > 0
 
 	for index, group in ipairs(groupList) do
 		local key = group.Name
-		if getAttr(group, "fillNewTroops") ~= true and canCall("fill_" .. key, 8) then
-			fire(ArmyRemotes.SetArmySetting, group, "fillNewTroops", true)
+		if DSHUtil.getAttr(group, "fillNewTroops") ~= true and DSHUtil.canCall("fill_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.SetArmySetting, group, "fillNewTroops", true)
 		end
 		-- FIXED: the built-in army group AI (Attack + Concentrated) pulled divisions
 		-- sideways and back, fighting manual orders. While manual control is active
@@ -2332,7 +2333,7 @@ local function setupArmyGroups(country)
 		local wantedDeploy = "Even"
 		local wantedCommand = "Defend"
 		local wantedTargets = {}
-		if moveFallback and atWar then
+		if DSHState.moveFallback and atWar then
 			wantedCommand = "Attack"
 			local border = getBorderCountries(country)
 			local pool = {}
@@ -2345,59 +2346,59 @@ local function setupArmyGroups(country)
 			end
 			if #wantedTargets == 0 then wantedTargets[1] = pool[((index - 1) % #pool) + 1] end
 		end
-		if getAttr(group, "deploy") ~= wantedDeploy and canCall("deploy_" .. key, 8) then
-			fire(ArmyRemotes.SetArmySetting, group, "deploy", wantedDeploy)
+		if DSHUtil.getAttr(group, "deploy") ~= wantedDeploy and DSHUtil.canCall("deploy_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.SetArmySetting, group, "deploy", wantedDeploy)
 		end
-		if getAttr(group, "command") ~= wantedCommand and canCall("order_" .. key, 8) then
-			fire(ArmyRemotes.ChangeArmyOrder, group, wantedCommand)
+		if DSHUtil.getAttr(group, "command") ~= wantedCommand and DSHUtil.canCall("order_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeArmyOrder, group, wantedCommand)
 		end
-		local currentTargets = jdec(getAttr(group, "targetCountries"), {})
+		local currentTargets = DSHUtil.jdec(DSHUtil.getAttr(group, "targetCountries"), {})
 		local same = type(currentTargets) == "table" and #currentTargets == #wantedTargets
 		if same then
 			for i = 1, #wantedTargets do
 				if currentTargets[i] ~= wantedTargets[i] then same = false; break end
 			end
 		end
-		if not same and canCall("targets_" .. key, 8) then
-			fire(ArmyRemotes.ChangeTargetCountries, group, wantedTargets)
+		if not same and DSHUtil.canCall("targets_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeTargetCountries, group, wantedTargets)
 		end
 	end
 end
 
 local function assignTroopsToGroups(country)
-	local army = getChild(country, "Army")
-	local groups = army and getChild(army, "Armies")
+	local army = DSHUtil.getChild(country, "Army")
+	local groups = army and DSHUtil.getChild(army, "Armies")
 	if not groups then return end
 	local groupList = {}
 	for _, g in ipairs(groups:GetChildren()) do
 		if g:IsA("Folder") then
 			groupList[#groupList + 1] = {
 				obj = g,
-				divisions = getAttr(g, "divisions", 0) or 0,
-				max = getAttr(g, "MaxDivisions", 10) or 10,
+				divisions = DSHUtil.getAttr(g, "divisions", 0) or 0,
+				max = DSHUtil.getAttr(g, "MaxDivisions", 10) or 10,
 			}
 		end
 	end
 	if #groupList == 0 then return end
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return end
 	local myHex = myColor:ToHex()
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	local assigned = 0
 	for _, tile in ipairs(cache.tiles) do
 		if assigned >= 6 then break end
-		if not isSea(tile) and tileColorHex(tile) == myHex then
-			local model = findTroopModelByColor(tile, myHex)
+		if not DSHMap.isSea(tile) and DSHMap.tileColorHex(tile) == myHex then
+			local model = DSHMap.findTroopModelByColor(tile, myHex)
 			if model then
-				local armyName = getAttr(model, "army")
+				local armyName = DSHUtil.getAttr(model, "army")
 				local belongs = false
 				if type(armyName) == "string" and armyName ~= "" then belongs = groups:FindFirstChild(armyName) ~= nil end
 				if not belongs then
 					for _, g in ipairs(groupList) do
 						if g.divisions < g.max then
-							if canCall("assign_" .. tile.Name, 10) then
-								fire(ArmyRemotes.AddTroopFromTileToArmy, tile, g.obj.Name)
-								g.divisions += 1; assigned += 1; markAction()
+							if DSHUtil.canCall("assign_" .. tile.Name, 10) then
+								DSHUtil.fire(DSHRemotes.ArmyRemotes.AddTroopFromTileToArmy, tile, g.obj.Name)
+								g.divisions += 1; assigned += 1; DSHUtil.markAction()
 							end
 							break
 						end
@@ -2409,22 +2410,22 @@ local function assignTroopsToGroups(country)
 end
 
 local function managerGenerals(country)
-	if not ArmyCommon or not ArmyCommon.generals then return end
-	local army = getChild(country, "Army")
+	if not DSHModules.ArmyCommon or not DSHModules.ArmyCommon.generals then return end
+	local army = DSHUtil.getChild(country, "Army")
 	if not army then return end
-	local pp = getAttr(country, "politicalPower", 0) or 0
-	local bought = jdec(getAttr(army, "boughtGenerals"), {})
+	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
+	local bought = DSHUtil.jdec(DSHUtil.getAttr(army, "boughtGenerals"), {})
 	if type(bought) ~= "table" then bought = {} end
 	local owned = {}
 	for _, name in ipairs(bought) do owned[name] = true end
-	local groups = getChild(army, "Armies")
+	local groups = DSHUtil.getChild(army, "Armies")
 	local groupList = {}
 	if groups then
 		for _, g in ipairs(groups:GetChildren()) do if g:IsA("Folder") then groupList[#groupList + 1] = g end end
 	end
 	if #groupList == 0 then return end
 	local best, bestScore = nil, -math.huge
-	for _, general in ipairs(ArmyCommon.generals) do
+	for _, general in ipairs(DSHModules.ArmyCommon.generals) do
 		local condition = general.unlockCondition
 		local eligible = true
 		if condition then
@@ -2442,14 +2443,14 @@ local function managerGenerals(country)
 			if score > bestScore then best, bestScore = general, score end
 		end
 	end
-	if best and canCall("unlockGeneral_" .. best.name, 12) then
-		local ok = invoke(ArmyRemotes.TryUnlockGeneral, best.name)
-		if ok then owned[best.name] = true; markAction() end
+	if best and DSHUtil.canCall("unlockGeneral_" .. best.name, 12) then
+		local ok = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryUnlockGeneral, best.name)
+		if ok then owned[best.name] = true; DSHUtil.markAction() end
 	end
 	for _, group in ipairs(groupList) do
-		if not getAttr(group, "general") then
+		if not DSHUtil.getAttr(group, "general") then
 			for name in pairs(owned) do
-				if canCall("setGeneral_" .. group.Name, 10) then invoke(ArmyRemotes.TrySetArmyGroupGeneral, group.Name, name); break end
+				if DSHUtil.canCall("setGeneral_" .. group.Name, 10) then DSHUtil.invoke(DSHRemotes.ArmyRemotes.TrySetArmyGroupGeneral, group.Name, name); break end
 			end
 		end
 	end
@@ -2474,36 +2475,36 @@ local MOVING_STATES = { Moving = true, Marching = true, Traveling = true, Waitin
 
 local function isReadyUnit(model)
 	if not model then return false end
-	local hp = getAttr(model, "health", nil)
+	local hp = DSHUtil.getAttr(model, "health", nil)
 	if type(hp) == "number" and hp <= 0 then return false end
-	local state = getAttr(model, "state")
+	local state = DSHUtil.getAttr(model, "state")
 	if state == nil then return false end
 	return READY_STATES[state] == true
 end
 
 local function isMovingUnit(model)
 	if not model then return false end
-	local hp = getAttr(model, "health", nil)
+	local hp = DSHUtil.getAttr(model, "health", nil)
 	if type(hp) == "number" and hp <= 0 then return false end
-	local state = getAttr(model, "state")
+	local state = DSHUtil.getAttr(model, "state")
 	return state ~= nil and MOVING_STATES[state] == true
 end
 
 local function isOwnModel(model, country, myHex)
 	if not model then return false end
-	local mc = getAttr(model, "country")
+	local mc = DSHUtil.getAttr(model, "country")
 	if type(mc) == "string" and mc ~= "" then return mc == country.Name end
-	local color = getAttr(model, "color")
+	local color = DSHUtil.getAttr(model, "color")
 	return typeof(color) == "Color3" and color:ToHex() == myHex
 end
 
 local function isEnemyModel(model, enemySet)
 	if not model then return false end
-	local mc = getAttr(model, "country")
+	local mc = DSHUtil.getAttr(model, "country")
 	if type(mc) == "string" and mc ~= "" then return enemySet[mc] == true end
-	local color = getAttr(model, "color")
+	local color = DSHUtil.getAttr(model, "color")
 	if typeof(color) == "Color3" then
-		local name = colorToCountry[color:ToHex()]
+		local name = DSHMap.colorToCountry[color:ToHex()]
 		if name then return enemySet[name] == true end
 	end
 	return false
@@ -2521,12 +2522,12 @@ end
 
 local function combatScore(model)
 	if not model then return 0 end
-	return (getAttr(model, "health", 0) or 0) * ((getAttr(model, "attack", 0) or 0) + (getAttr(model, "defense", 0) or 0))
+	return (DSHUtil.getAttr(model, "health", 0) or 0) * ((DSHUtil.getAttr(model, "attack", 0) or 0) + (DSHUtil.getAttr(model, "defense", 0) or 0))
 end
 
 -- Always attack an adjacent enemy; the score only picks the easiest target.
 local function attackScore(attackerModel, defenderModel, tile)
-	local urban = getAttr(tile, "terrain") == "urban"
+	local urban = DSHUtil.getAttr(tile, "terrain") == "urban"
 	if not defenderModel then
 		return urban and 1400 or 1200
 	end
@@ -2541,37 +2542,37 @@ local function attackScore(attackerModel, defenderModel, tile)
 end
 
 local MOVE_FORMATS = { "path", "step", "namesPath", "namesStep" }
-local moveFormatIndex = 1
-local moveFormatFails = 0
+ DSHState.moveFormatIndex = 1
+ DSHState.moveFormatFails = 0
 local ORDER_COOLDOWN = 1.15
-local lastTileOrder = setmetatable({}, { __mode = "k" })
-local lastOrderTarget = setmetatable({}, { __mode = "k" })
-local pendingOrder = setmetatable({}, { __mode = "k" })
-local unitWarTarget = setmetatable({}, { __mode = "k" })
-local unitReserve = setmetatable({}, { __mode = "k" })
-local guardGoal = setmetatable({}, { __mode = "k" })
-local guardFrontCache = { t = -1000, key = nil, ids = {}, unitStage = setmetatable({}, { __mode = "k" }) }
-local guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
-local embarkGoal = setmetatable({}, { __mode = "k" })
-local defendGoal = setmetatable({}, { __mode = "k" })
-local squadAssign = setmetatable({}, { __mode = "k" })
-local lastUnitOrder = setmetatable({}, { __mode = "k" })
-local pendingUnit = setmetatable({}, { __mode = "k" })
-local lastEmbarkAssign = -1000
+ DSHState.lastTileOrder = setmetatable({}, { __mode = "k" })
+ DSHState.lastOrderTarget = setmetatable({}, { __mode = "k" })
+ DSHState.pendingOrder = setmetatable({}, { __mode = "k" })
+ DSHState.unitWarTarget = setmetatable({}, { __mode = "k" })
+ DSHState.unitReserve = setmetatable({}, { __mode = "k" })
+ DSHState.guardGoal = setmetatable({}, { __mode = "k" })
+ DSHState.guardFrontCache = { t = -1000, key = nil, ids = {}, unitStage = setmetatable({}, { __mode = "k" }) }
+ DSHState.guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
+ DSHState.embarkGoal = setmetatable({}, { __mode = "k" })
+ DSHState.defendGoal = setmetatable({}, { __mode = "k" })
+ DSHState.squadAssign = setmetatable({}, { __mode = "k" })
+ DSHState.lastUnitOrder = setmetatable({}, { __mode = "k" })
+ DSHState.pendingUnit = setmetatable({}, { __mode = "k" })
+ DSHState.lastEmbarkAssign = -1000
 
 local function sendMoveOrder(tile, target)
-	local fmt = MOVE_FORMATS[moveFormatIndex]
+	local fmt = MOVE_FORMATS[DSHState.moveFormatIndex]
 	if fmt == "path" then
-		return fire(PlayerRemotes.MoveTroop, { tile, target }), fmt
+		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { tile, target }), fmt
 	elseif fmt == "step" then
-		return fire(PlayerRemotes.MoveTroop, { target }), fmt
+		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { target }), fmt
 	elseif fmt == "namesPath" then
-		return fire(PlayerRemotes.MoveTroop, { tile.Name, target.Name }), fmt
+		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { tile.Name, target.Name }), fmt
 	end
-	return fire(PlayerRemotes.MoveTroop, { target.Name }), fmt
+	return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { target.Name }), fmt
 end
 
-local coastalFrontCache = { t = -1000, key = nil, ids = {} }
+ DSHState.coastalFrontCache = { t = -1000, key = nil, ids = {} }
 local function managerArmyMovement(country)
 	local enemies = enemyNames(country)
 	local atWar = #enemies > 0
@@ -2586,10 +2587,10 @@ local function managerArmyMovement(country)
 		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
 	end
 
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return end
 	local myHex = myColor:ToHex()
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	local clock = os.clock()
 	local adjIdx = cache.adjIdx
 	local tileOf = cache.tileOfIdx
@@ -2601,15 +2602,15 @@ local function managerArmyMovement(country)
 	local passable = { [myHex] = true }
 	local enemyObjs, allies, puppets = getDiplomacySets(country)
 	local function addColorOf(name, obj)
-		local target = (obj and obj.Value) or countryByName[name]
-		local c = target and getAttr(target, "color")
+		local target = (obj and obj.Value) or DSHMap.countryByName[name]
+		local c = target and DSHUtil.getAttr(target, "color")
 		if typeof(c) == "Color3" then passable[c:ToHex()] = true end
 	end
 	for name, obj in pairs(allies) do addColorOf(name, obj) end
 	for name, obj in pairs(puppets) do addColorOf(name, obj) end
 	for _, c in ipairs(Countries:GetChildren()) do
 		if c:IsA("ObjectValue") and enemySet[c.Name] then
-			local col = getAttr(c, "color")
+			local col = DSHUtil.getAttr(c, "color")
 			if typeof(col) == "Color3" then passable[col:ToHex()] = true end
 		end
 	end
@@ -2624,10 +2625,10 @@ local function managerArmyMovement(country)
 	local ownCount = {}
 	for _, i in ipairs(landIdx) do
 		local t = tileOf[i]
-		local hex = tileColorHex(t)
+		local hex = DSHMap.tileColorHex(t)
 		hexOf[i] = hex
 		local ok = passable[hex] == true
-		if not ok and hex ~= "" and colorToCountry[hex] == nil then
+		if not ok and hex ~= "" and DSHMap.colorToCountry[hex] == nil then
 			passable[hex] = true
 			ok = true
 		end
@@ -2637,13 +2638,13 @@ local function managerArmyMovement(country)
 		for _, child in ipairs(t:GetChildren()) do
 			if child:IsA("Model") then
 				free = false
-				local mc = getAttr(child, "country")
-				local cc = getAttr(child, "color")
+				local mc = DSHUtil.getAttr(child, "country")
+				local cc = DSHUtil.getAttr(child, "color")
 				local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
-				local cname = (type(mc) == "string" and mc ~= "") and mc or (colorToCountry[chex] or "")
+				local cname = (type(mc) == "string" and mc ~= "") and mc or (DSHMap.colorToCountry[chex] or "")
 				if cname == country.Name or chex == myHex then
 					own += 1
-					ownUnits[#ownUnits + 1] = { id = i, tile = t, model = child, hp = getAttr(child, "health", 0) or 0, state = getAttr(child, "state") }
+					ownUnits[#ownUnits + 1] = { id = i, tile = t, model = child, hp = DSHUtil.getAttr(child, "health", 0) or 0, state = DSHUtil.getAttr(child, "state") }
 				elseif enemySet[cname] then
 					if not enemyModelOn[i] then enemyModelOn[i] = child; enemyNameOn[i] = cname end
 				end
@@ -2652,7 +2653,7 @@ local function managerArmyMovement(country)
 		ownCount[i] = own
 		if ok and free then freeArr[i] = true end
 		if atWar then
-			local owner = colorToCountry[hex]
+			local owner = DSHMap.colorToCountry[hex]
 			if owner and enemySet[owner] then
 				enemyLand[i] = true
 				enemyOfTile[i] = owner
@@ -2671,14 +2672,14 @@ local function managerArmyMovement(country)
 			if cache.sea and cache.sea[seaTile] then
 				for _, model in ipairs(seaTile:GetChildren()) do
 					if model:IsA("Model") then
-						local fc = getAttr(model, "country")
+						local fc = DSHUtil.getAttr(model, "country")
 						if type(fc) == "string" and enemySet[fc] then
 							local ships = model:FindFirstChild("Ships")
 							local loaded = 0
 							if ships then
 								for _, ship in ipairs(ships:GetChildren()) do
-									if ship:IsA("ObjectValue") and (getAttr(ship, "divisionCapacity", 0) or 0) > 0 then
-										local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+									if ship:IsA("ObjectValue") and (DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0) > 0 then
+										local ld = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 										if type(ld) == "table" and #ld > 0 then loaded += 1 end
 									end
 								end
@@ -2700,8 +2701,8 @@ local function managerArmyMovement(country)
 			end
 		end
 	end
-	for model, tileName in pairs(defendGoal) do
-		if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 or not defendTiles[tileName] then defendGoal[model] = nil end
+	for model, tileName in pairs(DSHState.defendGoal) do
+		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 or not defendTiles[tileName] then DSHState.defendGoal[model] = nil end
 	end
 	if next(defendTiles) ~= nil then
 		local threats = {}
@@ -2711,12 +2712,12 @@ local function managerArmyMovement(country)
 			local tileName = d.tile.Name
 			local assigned = 0
 			for _, u in ipairs(ownUnits) do
-				if defendGoal[u.model] == tileName then assigned += 1 end
+				if DSHState.defendGoal[u.model] == tileName then assigned += 1 end
 			end
 			if assigned < 2 then
 				local candidates = {}
 				for _, u in ipairs(ownUnits) do
-					if not defendGoal[u.model] and not embarkGoal[u.model] and u.hp > 35 then
+					if not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and u.hp > 35 then
 						local dist = (u.tile.Position - d.tile.Position).Magnitude
 						if dist < 90 then candidates[#candidates + 1] = { u = u, d = dist } end
 					end
@@ -2724,7 +2725,7 @@ local function managerArmyMovement(country)
 				table.sort(candidates, function(a, b) return a.d < b.d end)
 				for _, c in ipairs(candidates) do
 					if assigned >= 2 then break end
-					defendGoal[c.u.model] = tileName
+					DSHState.defendGoal[c.u.model] = tileName
 					assigned += 1
 				end
 			end
@@ -2738,7 +2739,7 @@ local function managerArmyMovement(country)
 	local embarkPorts = {}
 	local portNames = {}
 	BotStatus.embark = ""
-	lastCall.embarkPorts = {}
+	DSHState.lastCall.embarkPorts = {}
 	if atWar then
 		local hasCoastalEnemy = false
 		for _, i in ipairs(landIdx) do
@@ -2750,26 +2751,26 @@ local function managerArmyMovement(country)
 			end
 		end
 		if hasCoastalEnemy then
-			local cities = getChild(country, "Cities")
+			local cities = DSHUtil.getChild(country, "Cities")
 			if cities then
 				for _, city in ipairs(cities:GetChildren()) do
-					if getAttr(city, "isPort") == true then
+					if DSHUtil.getAttr(city, "isPort") == true then
 						local port = city:FindFirstChild("Port")
 						local docked = port and port:FindFirstChild("DockedShips")
 						if docked then
 							local freeCap, totalCap = 0, 0
 							for _, ship in ipairs(docked:GetChildren()) do
 								if ship:IsA("ObjectValue") then
-									local cap = getAttr(ship, "divisionCapacity", 0) or 0
+									local cap = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
 									if cap > 0 then
-										local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+										local ld = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 										if type(ld) ~= "table" then ld = {} end
 										totalCap += cap
 										if #ld < cap then freeCap += (cap - #ld) end
 									end
 								end
 							end
-							local tileName = getAttr(city, "tileName")
+							local tileName = DSHUtil.getAttr(city, "tileName")
 							local pid = tileName and nameToIdx[tostring(tileName)]
 							if pid and totalCap > 0 then
 								embarkPorts[#embarkPorts + 1] = { id = pid, name = tostring(tileName), freeCap = freeCap, totalCap = totalCap }
@@ -2781,15 +2782,15 @@ local function managerArmyMovement(country)
 			end
 		end
 	end
-	for model, portName in pairs(embarkGoal) do
-		if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 or not portNames[portName] then embarkGoal[model] = nil end
+	for model, portName in pairs(DSHState.embarkGoal) do
+		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 or not portNames[portName] then DSHState.embarkGoal[model] = nil end
 	end
 	if atWar and #embarkPorts > 0 then
 		local reserve = math.max(2, math.floor(#ownUnits * 0.3 + 0.5))
 		local available = math.max(0, #ownUnits - reserve)
 		local assignedByPort, totalAssigned = {}, 0
 		for _, u in ipairs(ownUnits) do
-			local pn = embarkGoal[u.model]
+			local pn = DSHState.embarkGoal[u.model]
 			if pn then
 				assignedByPort[pn] = (assignedByPort[pn] or 0) + 1
 				totalAssigned += 1
@@ -2799,8 +2800,8 @@ local function managerArmyMovement(country)
 			if a.freeCap ~= b.freeCap then return a.freeCap > b.freeCap end
 			return a.name < b.name
 		end)
-		if totalAssigned < available and clock - lastEmbarkAssign >= 1.0 then
-			lastEmbarkAssign = clock
+		if totalAssigned < available and clock - DSHState.lastEmbarkAssign >= 1.0 then
+			DSHState.lastEmbarkAssign = clock
 			for _, p in ipairs(embarkPorts) do
 				if p.freeCap > 0 and totalAssigned < available then
 					local assigned = assignedByPort[p.name] or 0
@@ -2809,19 +2810,19 @@ local function managerArmyMovement(country)
 						local portPos = tileOf[p.id].Position
 						local candidates = {}
 						for _, u in ipairs(ownUnits) do
-							if not embarkGoal[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
+							if not DSHState.embarkGoal[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
 								candidates[#candidates + 1] = u
 							end
 						end
 						table.sort(candidates, function(a, b)
-							local ar, br = unitReserve[a.model] == true, unitReserve[b.model] == true
+							local ar, br = DSHState.unitReserve[a.model] == true, DSHState.unitReserve[b.model] == true
 							if ar ~= br then return not ar end
 							return (a.tile.Position - portPos).Magnitude < (b.tile.Position - portPos).Magnitude
 						end)
 						local added = 0
 						for _, u in ipairs(candidates) do
 							if added >= want then break end
-							embarkGoal[u.model] = p.name
+							DSHState.embarkGoal[u.model] = p.name
 							assigned += 1
 							totalAssigned += 1
 							added += 1
@@ -2834,10 +2835,10 @@ local function managerArmyMovement(country)
 			local names = {}
 			for _, p in ipairs(embarkPorts) do
 				local c = 0
-				for _, u in ipairs(ownUnits) do if embarkGoal[u.model] == p.name then c += 1 end end
+				for _, u in ipairs(ownUnits) do if DSHState.embarkGoal[u.model] == p.name then c += 1 end end
 				if c > 0 then
 					names[#names + 1] = tostring(c) .. "->" .. p.name
-					lastCall.embarkPorts[p.name] = true
+					DSHState.lastCall.embarkPorts[p.name] = true
 				end
 			end
 			BotStatus.embark = table.concat(names, ",")
@@ -2866,8 +2867,8 @@ local function managerArmyMovement(country)
 	end
 
 	local function getGuardGroups(guardKey)
-		if guardFrontCache.key == guardKey and (clock - guardFrontCache.t) <= 8 and guardFrontCache.groups then
-			return guardFrontCache.groups
+		if DSHState.guardFrontCache.key == guardKey and (clock - DSHState.guardFrontCache.t) <= 8 and DSHState.guardFrontCache.groups then
+			return DSHState.guardFrontCache.groups
 		end
 		local byName, groups, coastTiles = {}, {}, {}
 		for _, i in ipairs(landIdx) do
@@ -2879,7 +2880,7 @@ local function managerArmyMovement(country)
 					else
 						local h = hexOf[n]
 						if h ~= "" and h ~= myHex then
-							local owner = colorToCountry[h]
+							local owner = DSHMap.colorToCountry[h]
 							if owner and owner ~= country.Name then
 								names = names or {}
 								names[owner] = true
@@ -2899,7 +2900,7 @@ local function managerArmyMovement(country)
 		end
 		local maxW, maxRaw = 0, 0
 		for _, g in ipairs(groups) do
-			local obj = countryByName[g.name]
+			local obj = DSHMap.countryByName[g.name]
 			local w = math.max(1, countryPower(obj))
 			if enemySet[g.name] then w = w * 1.3 end
 			g.power = w
@@ -2911,7 +2912,7 @@ local function managerArmyMovement(country)
 			local cw = maxRaw > 0 and maxRaw * 0.4 or 1
 			groups[#groups + 1] = { name = "coast", tiles = coastTiles, power = cw, weight = cw ^ 1.5 }
 		end
-		guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.groups = groups
+		DSHState.guardFrontCache.t = clock; DSHState.guardFrontCache.key = guardKey; DSHState.guardFrontCache.groups = groups
 		return groups
 	end
 
@@ -3039,20 +3040,20 @@ local function managerArmyMovement(country)
 				fieldsFree[g.name] = fdist
 			end
 		end
-		guardFrontCache.groupFields = fields
-		guardFrontCache.groupFreeFields = fieldsFree
-		guardFrontCache.tileSets = sets
+		DSHState.guardFrontCache.groupFields = fields
+		DSHState.guardFrontCache.groupFreeFields = fieldsFree
+		DSHState.guardFrontCache.tileSets = sets
 		local assignedCount = {}
 		for _, u in ipairs(candidates) do
-			local prev = guardGoal[u.model]
+			local prev = DSHState.guardGoal[u.model]
 			if prev and (counts[prev] or 0) > 0 and (assignedCount[prev] or 0) < counts[prev] then
 				assignedCount[prev] = (assignedCount[prev] or 0) + 1
 			else
-				guardGoal[u.model] = nil
+				DSHState.guardGoal[u.model] = nil
 			end
 		end
 		for _, u in ipairs(candidates) do
-			if guardGoal[u.model] == nil then
+			if DSHState.guardGoal[u.model] == nil then
 				local bestName, bestD = nil, nil
 				for _, g in ipairs(active or {}) do
 					local c = counts[g.name] or 0
@@ -3062,7 +3063,7 @@ local function managerArmyMovement(country)
 					end
 				end
 				if bestName then
-					guardGoal[u.model] = bestName
+					DSHState.guardGoal[u.model] = bestName
 					assignedCount[bestName] = (assignedCount[bestName] or 0) + 1
 				end
 			end
@@ -3116,7 +3117,7 @@ local function managerArmyMovement(country)
 			local seedSet = seeds[name]
 			if seedSet then
 				enemyList[#enemyList + 1] = name
-				local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
+				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
 				local pw = math.max(1, countryPower(obj))
 				enemyPower[name] = pw
 				powerSum += pw
@@ -3182,10 +3183,10 @@ local function managerArmyMovement(country)
 		if #enemyList > 1 then
 			local bestScore = math.huge
 			for _, name in ipairs(enemyList) do
-				local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
-				local divs = tonumber(getAttr(obj, "divisions", 1)) or 1
-				local tiles = tonumber(getAttr(obj, "tiles", getAttr(obj, "tileCount", 1))) or 1
-				local factories = tonumber(getAttr(obj, "factories", 0)) or 0
+				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
+				local divs = tonumber(DSHUtil.getAttr(obj, "divisions", 1)) or 1
+				local tiles = tonumber(DSHUtil.getAttr(obj, "tiles", DSHUtil.getAttr(obj, "tileCount", 1))) or 1
+				local factories = tonumber(DSHUtil.getAttr(obj, "factories", 0)) or 0
 				local strength = divs * 2 + tiles * 0.25 + factories * 1.5
 				local minDist = 1e9
 				for _, u in ipairs(ownUnits) do
@@ -3213,7 +3214,7 @@ local function managerArmyMovement(country)
 			local guardShare = math.clamp(0.2 + 0.3 * ratio, 0.2, 0.45)
 			local embarkedNow = 0
 			for _, u in ipairs(ownUnits) do
-				if embarkGoal[u.model] ~= nil then embarkedNow += 1 end
+				if DSHState.embarkGoal[u.model] ~= nil then embarkedNow += 1 end
 			end
 			local reserveCount = 0
 			if #enemyList == 0 then
@@ -3227,8 +3228,8 @@ local function managerArmyMovement(country)
 			if reserveCount > 0 then
 				local cand = {}
 				for _, u in ipairs(ownUnits) do
-					if embarkGoal[u.model] == nil then
-						local wasReserve = unitReserve[u.model] == true
+					if DSHState.embarkGoal[u.model] == nil then
+						local wasReserve = DSHState.unitReserve[u.model] == true
 						local d = freeDist[u.id] or dist[u.id] or 1e9
 						local prio = wasReserve and 3 or 1
 						cand[#cand + 1] = { model = u.model, prio = prio, d = d }
@@ -3241,8 +3242,8 @@ local function managerArmyMovement(country)
 				end)
 				for k = 1, math.min(reserveCount, #cand) do reserveSet[cand[k].model] = true end
 			end
-			table.clear(unitReserve)
-			for m in pairs(reserveSet) do unitReserve[m] = true end
+			table.clear(DSHState.unitReserve)
+			for m in pairs(reserveSet) do DSHState.unitReserve[m] = true end
 			local frontTotal = math.max(0, total - reserveCount - embarkedNow)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
@@ -3282,13 +3283,13 @@ local function managerArmyMovement(country)
 				end
 			end
 			local prevAssign = {}
-			for _, u in ipairs(ownUnits) do prevAssign[u.model] = unitWarTarget[u.model] end
-			table.clear(unitWarTarget)
+			for _, u in ipairs(ownUnits) do prevAssign[u.model] = DSHState.unitWarTarget[u.model] end
+			table.clear(DSHState.unitWarTarget)
 			local counts = {}
 			for _, name in ipairs(enemyList) do counts[name] = 0 end
 			local assign = {}
 			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and embarkGoal[u.model] == nil then
+				if not reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then
 					local prev = prevAssign[u.model]
 					if prev and counts[prev] ~= nil and counts[prev] < quota[prev] and fieldDist(prev, u.id) < 1e8 then
 						assign[u.model] = prev
@@ -3297,7 +3298,7 @@ local function managerArmyMovement(country)
 				end
 			end
 			for _, u in ipairs(ownUnits) do
-				if not assign[u.model] and not reserveSet[u.model] and embarkGoal[u.model] == nil then
+				if not assign[u.model] and not reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then
 					local bestName, bestD = nil, 1e8
 					for _, name in ipairs(enemyList) do
 						if counts[name] < quota[name] then
@@ -3313,24 +3314,24 @@ local function managerArmyMovement(country)
 			end
 			local unassigned = 0
 			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and not assign[u.model] and embarkGoal[u.model] == nil then
+				if not reserveSet[u.model] and not assign[u.model] and DSHState.embarkGoal[u.model] == nil then
 					reserveSet[u.model] = true
 					unassigned += 1
 				end
 			end
 			if unassigned > 0 then
-				table.clear(unitReserve)
-				for m in pairs(reserveSet) do unitReserve[m] = true end
+				table.clear(DSHState.unitReserve)
+				for m in pairs(reserveSet) do DSHState.unitReserve[m] = true end
 			end
 			local finalReserve = 0
 			for _ in pairs(reserveSet) do finalReserve += 1 end
 			local guardCounts, guardActive = allocateGuardCounts(groups, finalReserve, true)
 			local guardCands = {}
 			for _, u in ipairs(ownUnits) do
-				if reserveSet[u.model] and embarkGoal[u.model] == nil then guardCands[#guardCands + 1] = u end
+				if reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then guardCands[#guardCands + 1] = u end
 			end
 			assignGuardGroups(guardCounts, guardActive, guardCands)
-			for m, name in pairs(assign) do unitWarTarget[m] = name end
+			for m, name in pairs(assign) do DSHState.unitWarTarget[m] = name end
 			local plan = {}
 			for _, name in ipairs(enemyList) do
 				local c = counts[name] or 0
@@ -3395,7 +3396,7 @@ local function managerArmyMovement(country)
 		end
 		local cand = {}
 		for _, u in ipairs(ownUnits) do
-			local wasStage = guardFrontCache.unitStage[u.model] == true
+			local wasStage = DSHState.guardFrontCache.unitStage[u.model] == true
 			local onStage = stagePostSet ~= nil and stagePostSet[u.id] == true
 			local d = stageDistTmp[u.id] or 1e9
 			local prio = 1
@@ -3409,26 +3410,26 @@ local function managerArmyMovement(country)
 			if a.d ~= b.d then return a.d < b.d end
 			return tostring(a.model.Name) < tostring(b.model.Name)
 		end)
-		table.clear(guardFrontCache.unitStage)
-		for k = 1, math.min(stageCount, #cand) do guardFrontCache.unitStage[cand[k].model] = true end
-		table.clear(unitReserve)
+		table.clear(DSHState.guardFrontCache.unitStage)
+		for k = 1, math.min(stageCount, #cand) do DSHState.guardFrontCache.unitStage[cand[k].model] = true end
+		table.clear(DSHState.unitReserve)
 		if guardWant > 0 then
 			local guardCands = {}
 			for _, u in ipairs(ownUnits) do
-				if not guardFrontCache.unitStage[u.model] then guardCands[#guardCands + 1] = u end
+				if not DSHState.guardFrontCache.unitStage[u.model] then guardCands[#guardCands + 1] = u end
 			end
 			assignGuardGroups(guardCounts, guardActive, guardCands)
 		else
-			table.clear(guardFrontCache.groupFields)
-			guardFrontCache.groupFreeFields = {}
-			table.clear(guardFrontCache.tileSets)
+			table.clear(DSHState.guardFrontCache.groupFields)
+			DSHState.guardFrontCache.groupFreeFields = {}
+			table.clear(DSHState.guardFrontCache.tileSets)
 		end
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
 
 	-- Distance field toward our ports for the divisions assigned to embark.
 	local portDist, portFree = nil, nil
-	if next(embarkGoal) ~= nil and #embarkPorts > 0 then
+	if next(DSHState.embarkGoal) ~= nil and #embarkPorts > 0 then
 		portDist, portFree = {}, {}
 		local pq, pfq = {}, {}
 		for _, p in ipairs(embarkPorts) do
@@ -3444,7 +3445,7 @@ local function managerArmyMovement(country)
 
 	-- Distance field toward the coast tiles threatened by enemy landings.
 	local defendDist, defendFree = nil, nil
-	if next(defendGoal) ~= nil and next(defendTiles) ~= nil then
+	if next(DSHState.defendGoal) ~= nil and next(defendTiles) ~= nil then
 		defendDist, defendFree = {}, {}
 		local dq, dfq = {}, {}
 		for _, d in pairs(defendTiles) do
@@ -3491,7 +3492,7 @@ local function managerArmyMovement(country)
 	local claimed = {}
 	for _, u in ipairs(ownUnits) do
 		if not isReadyUnit(u.model) then
-			local tt = getAttr(u.model, "targetTile")
+			local tt = DSHUtil.getAttr(u.model, "targetTile")
 			if tt ~= nil then
 				local tid = nameToIdx[tostring(tt)]
 				if tid then claimed[tid] = (claimed[tid] or 0) + 1 end
@@ -3529,13 +3530,13 @@ local function managerArmyMovement(country)
 	if atWar and Config.AutoSquads ~= false then
 		local priorityTiles = {}
 		for name in pairs(enemySet) do
-			local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
-			local cities = obj and getChild(obj, "Cities")
+			local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
+			local cities = obj and DSHUtil.getChild(obj, "Cities")
 			if cities then
 				for _, city in ipairs(cities:GetChildren()) do
-					local tn = getAttr(city, "tileName")
+					local tn = DSHUtil.getAttr(city, "tileName")
 					local cid = tn and nameToIdx[tostring(tn)]
-					if cid then priorityTiles[cid] = getAttr(city, "isCapital") == true and 140 or 60 end
+					if cid then priorityTiles[cid] = DSHUtil.getAttr(city, "isCapital") == true and 140 or 60 end
 				end
 			end
 		end
@@ -3547,11 +3548,11 @@ local function managerArmyMovement(country)
 					if passArr[a] then adjPassable += 1 end
 				end
 				local defModel = enemyModelOn[n]
-				local defHp = tonumber(getAttr(defModel, "health", 100)) or 100
+				local defHp = tonumber(DSHUtil.getAttr(defModel, "health", 100)) or 100
 				local nearest = 1e9
 				local tileEnemy = enemyOfTile[n]
 				for _, u in ipairs(ownUnits) do
-					if u.hp > 30 and not defendGoal[u.model] and not embarkGoal[u.model] and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == tileEnemy) then
+					if u.hp > 30 and not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == tileEnemy) then
 						local d = (u.tile.Position - tileOf[n].Position).Magnitude
 						if d < nearest then nearest = d end
 					end
@@ -3560,11 +3561,11 @@ local function managerArmyMovement(country)
 					local score = (adjPassable >= 2) and 120 or -60
 					score -= defHp * 0.9
 					score += priorityTiles[n] or 0
-					if getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
+					if DSHUtil.getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
 					score -= nearest * 0.2
 					local sticky = 0
 					for _, u in ipairs(ownUnits) do
-						if squadAssign[u.model] == n then sticky += 1 end
+						if DSHState.squadAssign[u.model] == n then sticky += 1 end
 					end
 					if sticky > 0 then score += 70 + sticky * 25 end
 					candidates[#candidates + 1] = { id = n, score = score, defHp = defHp, model = defModel }
@@ -3573,10 +3574,10 @@ local function managerArmyMovement(country)
 		end
 		table.sort(candidates, function(a, b) return a.score > b.score end)
 		local assigned = {}
-		for model in pairs(defendGoal) do assigned[model] = true end
-		for model in pairs(embarkGoal) do assigned[model] = true end
-		for model in pairs(squadAssign) do
-			if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 then squadAssign[model] = nil end
+		for model in pairs(DSHState.defendGoal) do assigned[model] = true end
+		for model in pairs(DSHState.embarkGoal) do assigned[model] = true end
+		for model in pairs(DSHState.squadAssign) do
+			if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.squadAssign[model] = nil end
 		end
 		local maxTargets = 3
 		local picked = 0
@@ -3585,7 +3586,7 @@ local function managerArmyMovement(country)
 			local members, used = {}, {}
 			local cEnemy = enemyOfTile[c.id]
 			for _, u in ipairs(ownUnits) do
-				if not assigned[u.model] and not unitReserve[u.model] and u.hp > 30 and squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == cEnemy) then
+				if not assigned[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and DSHState.squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
 					local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 					if d < 170 then members[#members + 1] = u; used[u.model] = true end
 				end
@@ -3593,7 +3594,7 @@ local function managerArmyMovement(country)
 			if #members < squadSize then
 				local units = {}
 				for _, u in ipairs(ownUnits) do
-					if not assigned[u.model] and not used[u.model] and not unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == cEnemy) then
+					if not assigned[u.model] and not used[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
 						local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 						if d < 150 then units[#units + 1] = { u = u, d = d } end
 					end
@@ -3611,15 +3612,15 @@ local function managerArmyMovement(country)
 				for _, u in ipairs(members) do
 					assigned[u.model] = true
 					squadTarget[u.model] = c.id
-					squadAssign[u.model] = c.id
+					DSHState.squadAssign[u.model] = c.id
 				end
 				squadTargets[c.id] = { id = c.id, members = members, defHp = c.defHp, model = c.model }
 			else
-				for _, u in ipairs(members) do squadAssign[u.model] = nil end
+				for _, u in ipairs(members) do DSHState.squadAssign[u.model] = nil end
 			end
 		end
 		for _, u in ipairs(ownUnits) do
-			if squadAssign[u.model] and not squadTarget[u.model] then squadAssign[u.model] = nil end
+			if DSHState.squadAssign[u.model] and not squadTarget[u.model] then DSHState.squadAssign[u.model] = nil end
 		end
 		for tid, entry in pairs(squadTargets) do
 			local aDist, aFree, aq, afq = {}, {}, {}, {}
@@ -3680,7 +3681,7 @@ local function managerArmyMovement(country)
 	end
 
 	local function pickTarget(i, unit)
-		local defendName = defendGoal[unit]
+		local defendName = DSHState.defendGoal[unit]
 		if defendName then
 			local did = nameToIdx[defendName]
 			if did then
@@ -3690,7 +3691,7 @@ local function managerArmyMovement(country)
 				return nil
 			end
 		end
-		local portName = embarkGoal[unit]
+		local portName = DSHState.embarkGoal[unit]
 		if portName then
 			local pid = nameToIdx[portName]
 			if pid then
@@ -3699,7 +3700,7 @@ local function managerArmyMovement(country)
 			end
 		end
 		if not atWar then
-			if guardFrontCache.unitStage[unit] then
+			if DSHState.guardFrontCache.unitStage[unit] then
 				if stagePostSet then
 					if stagePostSet[i] then return nil end
 					local step = stepToGoal(i, stageDist, stageFree)
@@ -3707,26 +3708,26 @@ local function managerArmyMovement(country)
 				end
 				return nil
 			end
-			local goal = guardGoal[unit]
-			local gs = goal and guardFrontCache.tileSets[goal]
+			local goal = DSHState.guardGoal[unit]
+			local gs = goal and DSHState.guardFrontCache.tileSets[goal]
 			if gs then
 				if gs[i] then return nil end
-				local gf = guardFrontCache.groupFields[goal]
+				local gf = DSHState.guardFrontCache.groupFields[goal]
 				if gf then
-					local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+					local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
 					local step = stepToGoal(i, gf, gfree)
 					if step then return step end
 				end
 			end
 			return nil
-		elseif unitReserve[unit] then
-			local goal = guardGoal[unit]
-			local gs = goal and guardFrontCache.tileSets[goal]
+		elseif DSHState.unitReserve[unit] then
+			local goal = DSHState.guardGoal[unit]
+			local gs = goal and DSHState.guardFrontCache.tileSets[goal]
 			if gs then
 				if gs[i] then return nil end
-				local gf = guardFrontCache.groupFields[goal]
+				local gf = DSHState.guardFrontCache.groupFields[goal]
 				if gf then
-					local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+					local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
 					local step = stepToGoal(i, gf, gfree)
 					if step then return step end
 				end
@@ -3742,7 +3743,7 @@ local function managerArmyMovement(country)
 			end
 		end
 		if squadAdjacent then
-			local unitHp = getAttr(unit, "health", 100) or 100
+			local unitHp = DSHUtil.getAttr(unit, "health", 100) or 100
 			if unitHp > 20.5 then
 				local readyCount, readyPower = 0, 0
 				local function addAttacker(hp, tileId)
@@ -3759,7 +3760,7 @@ local function managerArmyMovement(country)
 				for _, m in ipairs(squadEntry.members) do
 					if m.Parent then
 						local mid = nameToIdx[m.Parent.Name]
-						if mid then addAttacker(getAttr(m, "health", 100) or 100, mid) end
+						if mid then addAttacker(DSHUtil.getAttr(m, "health", 100) or 100, mid) end
 					end
 				end
 				for _, u in ipairs(ownUnits) do
@@ -3767,8 +3768,8 @@ local function managerArmyMovement(country)
 						addAttacker(u.hp, u.id)
 					end
 				end
-				local already = tonumber(getAttr(squadEntry.model, "attackerCount", 0)) or 0
-				local defHp = tonumber(getAttr(squadEntry.model, "health", 100)) or 100
+				local already = tonumber(DSHUtil.getAttr(squadEntry.model, "attackerCount", 0)) or 0
+				local defHp = tonumber(DSHUtil.getAttr(squadEntry.model, "health", 100)) or 100
 				local needPower = (defHp - 10) * 1.2 / math.max(1, readyCount)
 				local enough = (readyCount >= 1 and (readyPower >= needPower or unitHp >= 40 or defHp <= 45))
 					or readyCount >= 2
@@ -3782,10 +3783,10 @@ local function managerArmyMovement(country)
 			-- Empty enemy tiles are captured by walking in. A tile held by an
 			-- enemy unit is attacked by ordering the move onto it; strong divisions
 			-- attack even alone, damaged ones wait for flankers.
-			local unitHp = getAttr(unit, "health", 100) or 100
+			local unitHp = DSHUtil.getAttr(unit, "health", 100) or 100
 			local canFight = unitHp > 20.5
 			local bestScore, best = -math.huge, nil
-			local myEnemy = unitWarTarget[unit]
+			local myEnemy = DSHState.unitWarTarget[unit]
 			local function consider(n)
 				local defender = enemyModelOn[n]
 				local valid = false
@@ -3794,8 +3795,8 @@ local function managerArmyMovement(country)
 						local entry = attackPower[n]
 						local count = entry and entry.count or 0
 						local power = entry and entry.power or 0
-						local already = tonumber(getAttr(defender, "attackerCount", 0)) or 0
-						local defHp = tonumber(getAttr(defender, "health", 100)) or 100
+						local already = tonumber(DSHUtil.getAttr(defender, "attackerCount", 0)) or 0
+						local defHp = tonumber(DSHUtil.getAttr(defender, "health", 100)) or 100
 						local need = (defHp - 10) * 1.2 / math.max(1, count)
 						valid = power >= need
 							or already >= 1
@@ -3830,8 +3831,8 @@ local function managerArmyMovement(country)
 		if squadAdjacent then return nil end
 		if stagingBorder[i] then return nil end
 		if stagingEnough then return nil end
-		if atWar and unitReserve[unit] then return nil end
-		local myEnemy = unitWarTarget[unit]
+		if atWar and DSHState.unitReserve[unit] then return nil end
+		local myEnemy = DSHState.unitWarTarget[unit]
 		local field = myEnemy and enemyFields[myEnemy] or nil
 		local function stepToward(fDist, gDist)
 			local best, bestKey = nil, nil
@@ -3885,41 +3886,41 @@ local function managerArmyMovement(country)
 		local unit = order.unit
 		local readyUnit = order.ready and unit or nil
 		if not readyUnit and stagingBorder[i] then
-			pendingOrder[tile] = nil
+			DSHState.pendingOrder[tile] = nil
 		else
-			local last = readyUnit and lastUnitOrder[unit] or lastTileOrder[tile]
+			local last = readyUnit and DSHState.lastUnitOrder[unit] or DSHState.lastTileOrder[tile]
 			if not last or (clock - last) >= ORDER_COOLDOWN then
 				if readyUnit then
-					local pend = pendingUnit[unit]
+					local pend = DSHState.pendingUnit[unit]
 					if pend then
 						local stillIdle = pend.model and pend.model.Parent == tile and isReadyUnit(pend.model)
 						if stillIdle then
-							if not anyBusy and pend.fmt == MOVE_FORMATS[moveFormatIndex] then
-								moveFormatFails += 1
-								if moveFormatFails >= 2 then
-									moveFormatFails = 0
-									if moveFormatIndex >= #MOVE_FORMATS then
-										moveFormatIndex = 1
-										if not moveFallback then
-											moveFallback = true
+							if not anyBusy and pend.fmt == MOVE_FORMATS[DSHState.moveFormatIndex] then
+								DSHState.moveFormatFails += 1
+								if DSHState.moveFormatFails >= 2 then
+									DSHState.moveFormatFails = 0
+									if DSHState.moveFormatIndex >= #MOVE_FORMATS then
+										DSHState.moveFormatIndex = 1
+										if not DSHState.moveFallback then
+											DSHState.moveFallback = true
 											BotStatus.note = "group AI fallback"
 										end
 									else
-										moveFormatIndex += 1
-										BotStatus.note = "MoveTroop: " .. MOVE_FORMATS[moveFormatIndex]
+										DSHState.moveFormatIndex += 1
+										BotStatus.note = "MoveTroop: " .. MOVE_FORMATS[DSHState.moveFormatIndex]
 									end
 								end
 							else
-								moveFormatFails = 0
+								DSHState.moveFormatFails = 0
 							end
 						end
-						pendingUnit[unit] = nil
+						DSHState.pendingUnit[unit] = nil
 					end
 				end
 
 				local ownClaim = nil
 				if not readyUnit then
-					local tt = getAttr(unit, "targetTile")
+					local tt = DSHUtil.getAttr(unit, "targetTile")
 					if tt ~= nil then
 						ownClaim = nameToIdx[tostring(tt)]
 						if ownClaim and claimed[ownClaim] then claimed[ownClaim] -= 1 end
@@ -3929,11 +3930,11 @@ local function managerArmyMovement(country)
 				local target = pickTarget(i, unit)
 				local keepMove = false
 				if not readyUnit then
-					local tt = getAttr(unit, "targetTile")
+					local tt = DSHUtil.getAttr(unit, "targetTile")
 					local tid = tt ~= nil and nameToIdx[tostring(tt)] or nil
 					if tid then
-						local defendName = defendGoal[unit]
-						local portName = embarkGoal[unit]
+						local defendName = DSHState.defendGoal[unit]
+						local portName = DSHState.embarkGoal[unit]
 						if defendName then
 							local did = nameToIdx[defendName]
 							if tid == did then
@@ -3950,26 +3951,26 @@ local function managerArmyMovement(country)
 								local dCur, dTgt = portDist[i], portDist[tid]
 								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
 							end
-						elseif not atWar and guardFrontCache.unitStage[unit] and stageDist then
+						elseif not atWar and DSHState.guardFrontCache.unitStage[unit] and stageDist then
 							local dCur, dTgt = stageDist[i], stageDist[tid]
 							local fTgt = stageFree and stageFree[tid] or nil
 							if (stagePostSet and stagePostSet[tid]) or fTgt ~= nil or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
-						elseif not atWar and guardGoal[unit] then
-							local goal = guardGoal[unit]
-							local gs = guardFrontCache.tileSets[goal]
-							local gf = guardFrontCache.groupFields[goal]
-							local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+						elseif not atWar and DSHState.guardGoal[unit] then
+							local goal = DSHState.guardGoal[unit]
+							local gs = DSHState.guardFrontCache.tileSets[goal]
+							local gf = DSHState.guardFrontCache.groupFields[goal]
+							local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
 							if gs and gs[tid] then keepMove = true
 							elseif gfree and gfree[tid] ~= nil then keepMove = true
 							elseif gf then
 								local dCur, dTgt = gf[i], gf[tid]
 								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
 							end
-						elseif atWar and unitReserve[unit] and guardGoal[unit] then
-							local goal = guardGoal[unit]
-							local gs = guardFrontCache.tileSets[goal]
-							local gf = guardFrontCache.groupFields[goal]
-							local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+						elseif atWar and DSHState.unitReserve[unit] and DSHState.guardGoal[unit] then
+							local goal = DSHState.guardGoal[unit]
+							local gs = DSHState.guardFrontCache.tileSets[goal]
+							local gf = DSHState.guardFrontCache.groupFields[goal]
+							local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
 							if gs and gs[tid] then keepMove = true
 							elseif gfree and gfree[tid] ~= nil then keepMove = true
 							elseif gf then
@@ -3979,7 +3980,7 @@ local function managerArmyMovement(country)
 						elseif enemyLand[tid] then
 							keepMove = true
 						else
-							local myEnemy = unitWarTarget[unit]
+							local myEnemy = DSHState.unitWarTarget[unit]
 							local field = myEnemy and enemyFields[myEnemy] or nil
 							local fD = field and field.freeDist or freeDist
 							local dCur, dTgt = fD[i], fD[tid]
@@ -3992,19 +3993,19 @@ local function managerArmyMovement(country)
 					end
 				end
 				local shouldSend = target ~= nil and not keepMove
-				if not readyUnit and target == lastOrderTarget[tile] then shouldSend = false end
+				if not readyUnit and target == DSHState.lastOrderTarget[tile] then shouldSend = false end
 
 				if shouldSend then
 					local _, fmt = sendMoveOrder(tile, tileOf[target])
 					if readyUnit then
-						lastUnitOrder[unit] = clock
-						pendingUnit[unit] = { model = readyUnit, target = target, fmt = fmt }
+						DSHState.lastUnitOrder[unit] = clock
+						DSHState.pendingUnit[unit] = { model = readyUnit, target = target, fmt = fmt }
 					else
-						lastTileOrder[tile] = clock
-						lastOrderTarget[tile] = target
+						DSHState.lastTileOrder[tile] = clock
+						DSHState.lastOrderTarget[tile] = target
 					end
 					actions += 1
-					markAction()
+					DSHUtil.markAction()
 				end
 				if shouldSend and target ~= nil then
 					claimed[target] = (claimed[target] or 0) + 1
@@ -4030,7 +4031,7 @@ local function shipRole(shipType)
 end
 
 local function bestShipType(country, role)
-	local techs = getChild(country, "Techs")
+	local techs = DSHUtil.getChild(country, "Techs")
 	if not techs then return nil end
 	local options = {
 		Transport = { "Transport Ship II", "Transport Ship I" },
@@ -4041,22 +4042,22 @@ local function bestShipType(country, role)
 	}
 	for _, name in ipairs(options[role] or {}) do
 		local tech = techs:FindFirstChild(name)
-		if tech and getAttr(tech, "progress", 0) == 1 then return name, tech end
+		if tech and DSHUtil.getAttr(tech, "progress", 0) == 1 then return name, tech end
 	end
 	return nil
 end
 
 local function managerNavy(country)
 	if Config.NavyShare <= 0 then return end
-	local navy = getChild(country, "Navy")
-	local cities = getChild(country, "Cities")
-	local techs = getChild(country, "Techs")
+	local navy = DSHUtil.getChild(country, "Navy")
+	local cities = DSHUtil.getChild(country, "Cities")
+	local techs = DSHUtil.getChild(country, "Techs")
 	if not navy or not cities or not techs then return end
-	local money = getAttr(country, "money", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local ports = {}
 	for _, city in ipairs(cities:GetChildren()) do
-		if getAttr(city, "isPort") == true and city:FindFirstChild("Port") then ports[#ports + 1] = city end
+		if DSHUtil.getAttr(city, "isPort") == true and city:FindFirstChild("Port") then ports[#ports + 1] = city end
 	end
 	if #ports == 0 then return end
 	local roleCounts = {}
@@ -4066,29 +4067,29 @@ local function managerNavy(country)
 		if port then
 			for _, folderName in ipairs({ "DockedShips", "BuildQueue" }) do
 				local folder = port:FindFirstChild(folderName)
-				if folder then for _, ship in ipairs(folder:GetChildren()) do if ship:IsA("ObjectValue") then addRole(getAttr(ship, "shipType")) end end end
+				if folder then for _, ship in ipairs(folder:GetChildren()) do if ship:IsA("ObjectValue") then addRole(DSHUtil.getAttr(ship, "shipType")) end end end
 			end
 		end
 	end
-	local fleetsFolder = getChild(navy, "Fleets")
+	local fleetsFolder = DSHUtil.getChild(navy, "Fleets")
 	if fleetsFolder then
 		for _, fleetObj in ipairs(fleetsFolder:GetChildren()) do
 			local fleet = fleetObj:IsA("ObjectValue") and fleetObj.Value or nil
 			local ships = fleet and fleet:FindFirstChild("Ships")
-			if ships then for _, ship in ipairs(ships:GetChildren()) do addRole(getAttr(ship, "shipType")) end end
+			if ships then for _, ship in ipairs(ships:GetChildren()) do addRole(DSHUtil.getAttr(ship, "shipType")) end end
 		end
 	end
-	local maxShipyard = getAttr(techs, "maxShipyardLevel", 6) or 6
-	local shipyardPrice = getAttr(techs, "shipyardPrice", 0) or 0
-	local shipyardMult = getAttr(techs, "shipyardPriceMultiplier", 0) or 0
+	local maxShipyard = DSHUtil.getAttr(techs, "maxShipyardLevel", 6) or 6
+	local shipyardPrice = DSHUtil.getAttr(techs, "shipyardPrice", 0) or 0
+	local shipyardMult = DSHUtil.getAttr(techs, "shipyardPriceMultiplier", 0) or 0
 	for _, city in ipairs(ports) do
 		local port = city:FindFirstChild("Port")
-		local level = port and (getAttr(port, "level", 0) or 0) or 99
+		local level = port and (DSHUtil.getAttr(port, "level", 0) or 0) or 99
 		if level < maxShipyard then
 			local cost = (1 + shipyardMult * level) * shipyardPrice
-			if money >= cost + 15000 + wish and canCall("shipyardUpgrade_" .. city.Name, 8) then
-				local ok = invoke(EconomyRemotes.TryUpgradeShipyard, city)
-				if ok then markAction() end
+			if money >= cost + 15000 + wish and DSHUtil.canCall("shipyardUpgrade_" .. city.Name, 8) then
+				local ok = DSHUtil.invoke(DSHRemotes.EconomyRemotes.TryUpgradeShipyard, city)
+				if ok then DSHUtil.markAction() end
 			end
 		end
 	end
@@ -4109,21 +4110,21 @@ local function managerNavy(country)
 			local shipType, tech = bestShipType(country, role)
 			if shipType and tech then
 				local price = tech:GetAttribute("unitPrice") or tech:GetAttribute("price") or 0
-				if NavyCommon and NavyCommon.GetShipPrice then
-					local ok, p = pcall(NavyCommon.GetShipPrice, tech, navy)
+				if DSHModules.NavyCommon and DSHModules.NavyCommon.GetShipPrice then
+					local ok, p = pcall(DSHModules.NavyCommon.GetShipPrice, tech, navy)
 					if ok and type(p) == "number" then price = p end
 				end
 				local shipWish = getResearchWish(country, 250000)
 				if role == "Transport" then shipWish = math.min(shipWish, 6000) end
 				local reserve = math.max(role == "Transport" and 3000 or 4000, Config.ReserveMoney * (role == "Transport" and 0.15 or 0.2)) + shipWish
 				if money >= price + reserve then
-					if canCall("shipBuy", 3) then
+					if DSHUtil.canCall("shipBuy", 3) then
 						for _, city in ipairs(ports) do
 							local cport = city:FindFirstChild("Port")
 							local buildQueue = cport and cport:FindFirstChild("BuildQueue")
 							if buildQueue and #buildQueue:GetChildren() < 2 then
-								local ok = invoke(EconomyRemotes.TryPurchaseShip, city.Name, shipType)
-								if ok then markAction(); break end
+								local ok = DSHUtil.invoke(DSHRemotes.EconomyRemotes.TryPurchaseShip, city.Name, shipType)
+								if ok then DSHUtil.markAction(); break end
 							end
 						end
 					end
@@ -4132,19 +4133,19 @@ local function managerNavy(country)
 			end
 		end
 	end
-	local map = getMapCache().map
-	local ownHex = getAttr(country, "color") and getAttr(country, "color"):ToHex() or ""
+	local map = DSHMap.getMapCache().map
+	local ownHex = DSHUtil.getAttr(country, "color") and DSHUtil.getAttr(country, "color"):ToHex() or ""
 	local upgradedShip = false
 	for _, city in ipairs(ports) do
 		local port = city:FindFirstChild("Port")
 		if port then
-		local cityTileName = getAttr(city, "tileName")
+		local cityTileName = DSHUtil.getAttr(city, "tileName")
 		local cityTile = map and cityTileName and map:FindFirstChild(cityTileName)
 		local cityTroops = 0
 		if cityTile then
 			for _, ch in ipairs(cityTile:GetChildren()) do
 				if ch:IsA("Model") then
-					local c = getAttr(ch, "color")
+					local c = DSHUtil.getAttr(ch, "color")
 					if typeof(c) == "Color3" and c:ToHex() == ownHex then cityTroops += 1 end
 				end
 			end
@@ -4154,13 +4155,13 @@ local function managerNavy(country)
 			local loadsLeft = cityTroops
 			for _, ship in ipairs(docked:GetChildren()) do
 				if ship:IsA("ObjectValue") then
-					local capacity = getAttr(ship, "divisionCapacity", 0) or 0
-					local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+					local capacity = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
+					local loaded = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 					if type(loaded) ~= "table" then loaded = {} end
 					if capacity > 0 and #loaded < capacity and atWar and loadsLeft > 0 then
-						if canCall("loadShip_" .. ship.Name, 3) then
-							fire(PortRemotes.LoadDivisionOnShip, ship)
-							markAction()
+						if DSHUtil.canCall("loadShip_" .. ship.Name, 3) then
+							DSHUtil.fire(DSHRemotes.PortRemotes.LoadDivisionOnShip, ship)
+							DSHUtil.markAction()
 							loadsLeft -= 1
 						end
 					end
@@ -4168,19 +4169,19 @@ local function managerNavy(country)
 			end
 			if not upgradedShip then
 				for _, ship in ipairs(docked:GetChildren()) do
-					if ship:IsA("ObjectValue") and shipRole(getAttr(ship, "shipType")) == "Transport" then
-						local st = getAttr(ship, "shipType")
-						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+					if ship:IsA("ObjectValue") and shipRole(DSHUtil.getAttr(ship, "shipType")) == "Transport" then
+						local st = DSHUtil.getAttr(ship, "shipType")
+						local loaded = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
-						if #loaded == 0 and NavyCommon and NavyCommon.GetShipUpgrade and canCall("upgradeShip_" .. ship.Name, 8) then
-							local nextType, cost = NavyCommon.GetShipUpgrade(st, country)
+						if #loaded == 0 and DSHModules.NavyCommon and DSHModules.NavyCommon.GetShipUpgrade and DSHUtil.canCall("upgradeShip_" .. ship.Name, 8) then
+							local nextType, cost = DSHModules.NavyCommon.GetShipUpgrade(st, country)
 							local nextTech = nextType and techs:FindFirstChild(nextType)
-							if nextType and type(cost) == "number" and cost > 0 and nextTech and getAttr(nextTech, "progress", 0) == 1 then
+							if nextType and type(cost) == "number" and cost > 0 and nextTech and DSHUtil.getAttr(nextTech, "progress", 0) == 1 then
 								local reserve = math.max(3000, Config.ReserveMoney * 0.15) + math.min(getResearchWish(country, 250000), 6000)
 								if money >= cost + reserve then
-									local ok = invoke(PortRemotes.UpgradeShips, city, { ship })
+									local ok = DSHUtil.invoke(DSHRemotes.PortRemotes.UpgradeShips, city, { ship })
 									if ok then
-										markAction()
+										DSHUtil.markAction()
 										money -= cost
 										upgradedShip = true
 										break
@@ -4194,9 +4195,9 @@ local function managerNavy(country)
 			local freeDocked, emptyDocked = 0, 0
 			for _, ship in ipairs(docked:GetChildren()) do
 				if ship:IsA("ObjectValue") then
-					local capacity = getAttr(ship, "divisionCapacity", 0) or 0
+					local capacity = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
 					if capacity > 0 then
-						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+						local loaded = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
 						if #loaded == 0 then emptyDocked += 1 end
 						if #loaded < capacity then freeDocked += (capacity - #loaded) end
@@ -4209,9 +4210,9 @@ local function managerNavy(country)
 				local warships = 0
 				for _, ship in ipairs(docked:GetChildren()) do
 					if ship:IsA("ObjectValue") then
-						local role = shipRole(getAttr(ship, "shipType"))
-						local capacity = getAttr(ship, "divisionCapacity", 0) or 0
-						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+						local role = shipRole(DSHUtil.getAttr(ship, "shipType"))
+						local capacity = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
+						local loaded = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
 						if capacity > 0 and #loaded > 0 and transports < 5 then ships[#ships + 1] = ship; transports += 1
 						elseif role ~= "Transport" and #ships < 6 then ships[#ships + 1] = ship; warships += 1 end
@@ -4219,23 +4220,23 @@ local function managerNavy(country)
 				end
 				if #ships >= 1 and (transports >= 1 or warships >= 2) then
 					local waitForLoad = false
-					local incoming = lastCall.embarkPorts and lastCall.embarkPorts[tostring(cityTileName or "")] == true
+					local incoming = DSHState.lastCall.embarkPorts and DSHState.lastCall.embarkPorts[tostring(cityTileName or "")] == true
 					if freeDocked > 0 and transports >= 1 and (cityTroops > 0 or emptyDocked > 0 or incoming) then
-						lastCall.exitWaitAt = lastCall.exitWaitAt or {}
+						DSHState.lastCall.exitWaitAt = DSHState.lastCall.exitWaitAt or {}
 						local nowT = os.clock()
-						local started = lastCall.exitWaitAt[city.Name]
+						local started = DSHState.lastCall.exitWaitAt[city.Name]
 						if not started then
-							lastCall.exitWaitAt[city.Name] = nowT
+							DSHState.lastCall.exitWaitAt[city.Name] = nowT
 							waitForLoad = true
 						elseif (nowT - started) < 60 then
 							waitForLoad = true
 						end
 					end
-					if not waitForLoad and canCall("exitFleet_" .. city.Name, 10) then
-						local ok = invoke(PortRemotes.TryExitPortWithFleet, city, ships)
+					if not waitForLoad and DSHUtil.canCall("exitFleet_" .. city.Name, 10) then
+						local ok = DSHUtil.invoke(DSHRemotes.PortRemotes.TryExitPortWithFleet, city, ships)
 						if ok then
-							markAction()
-							if lastCall.exitWaitAt then lastCall.exitWaitAt[city.Name] = nil end
+							DSHUtil.markAction()
+							if DSHState.lastCall.exitWaitAt then DSHState.lastCall.exitWaitAt[city.Name] = nil end
 						end
 					end
 				end
@@ -4248,14 +4249,14 @@ end
 -- ============================================================================
 -- Fleets
 -- ============================================================================
-local lastFleetOrder = setmetatable({}, { __mode = "k" })
+ DSHState.lastFleetOrder = setmetatable({}, { __mode = "k" })
 local function getOwnFleets(country)
 	local result = {}
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	for _, tile in ipairs(cache.tiles) do
-		if isSea(tile) then
+		if DSHMap.isSea(tile) then
 			for _, model in ipairs(tile:GetChildren()) do
-				if model:IsA("Model") and getAttr(model, "country") == country.Name then
+				if model:IsA("Model") and DSHUtil.getAttr(model, "country") == country.Name then
 					result[#result + 1] = { tile = tile, fleet = model }
 				end
 			end
@@ -4269,8 +4270,8 @@ local function fleetHasLoadedTransport(fleet)
 	if not ships then return false end
 	for _, ship in ipairs(ships:GetChildren()) do
 		if ship:IsA("ObjectValue") then
-			local capacity = getAttr(ship, "divisionCapacity", 0) or 0
-			local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+			local capacity = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
+			local loaded = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 			if capacity > 0 and type(loaded) == "table" and #loaded > 0 then return true end
 		end
 	end
@@ -4283,15 +4284,15 @@ local function fleetPower(fleet)
 	local power, warships, loaded, transports = 0, 0, 0, 0
 	for _, ship in ipairs(ships:GetChildren()) do
 		if ship:IsA("ObjectValue") then
-			local atk = tonumber(getAttr(ship, "attack", 0)) or 0
-			local hp = tonumber(getAttr(ship, "health", 0)) or 0
-			local maxHp = tonumber(getAttr(ship, "maxHealth", hp)) or hp
-			local role = shipRole(getAttr(ship, "shipType"))
+			local atk = tonumber(DSHUtil.getAttr(ship, "attack", 0)) or 0
+			local hp = tonumber(DSHUtil.getAttr(ship, "health", 0)) or 0
+			local maxHp = tonumber(DSHUtil.getAttr(ship, "maxHealth", hp)) or hp
+			local role = shipRole(DSHUtil.getAttr(ship, "shipType"))
 			if role ~= "Transport" then warships += 1 end
-			local cap = getAttr(ship, "divisionCapacity", 0) or 0
+			local cap = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
 			if cap > 0 then
 				transports += 1
-				local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+				local ld = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
 				if type(ld) == "table" and #ld > 0 then loaded += 1 end
 			end
 			power += atk * 6 + math.max(hp, maxHp * 0.5)
@@ -4307,15 +4308,15 @@ local function managerFleets(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	local allowed = getAllowedColors(country)
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	local fleets = getOwnFleets(country)
 	if #fleets == 0 then return end
 	local portTiles = {}
-	local cities = getChild(country, "Cities")
+	local cities = DSHUtil.getChild(country, "Cities")
 	if cities then
 		for _, city in ipairs(cities:GetChildren()) do
-			if getAttr(city, "isPort") == true then
-				local tn = getAttr(city, "tileName")
+			if DSHUtil.getAttr(city, "isPort") == true then
+				local tn = DSHUtil.getAttr(city, "tileName")
 				local pt = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
 				if pt then portTiles[#portTiles + 1] = pt end
 			end
@@ -4324,9 +4325,9 @@ local function managerFleets(country)
 	local function tileInCombat(tile)
 		for _, ch in ipairs(tile:GetChildren()) do
 			if ch:IsA("Model") then
-				local st = getAttr(ch, "state")
+				local st = DSHUtil.getAttr(ch, "state")
 				if st == "Attacking" or st == "Defending" then return true end
-				if (tonumber(getAttr(ch, "attackerCount", 0)) or 0) > 0 then return true end
+				if (tonumber(DSHUtil.getAttr(ch, "attackerCount", 0)) or 0) > 0 then return true end
 			end
 		end
 		return false
@@ -4335,10 +4336,10 @@ local function managerFleets(country)
 	local seaTargets = {}
 	local enemyFleets = {}
 	for _, tile in ipairs(cache.tiles) do
-		if isSea(tile) then
+		if DSHMap.isSea(tile) then
 			for _, model in ipairs(tile:GetChildren()) do
 				if model:IsA("Model") then
-					local fc = getAttr(model, "country")
+					local fc = DSHUtil.getAttr(model, "country")
 					if type(fc) == "string" and enemySet[fc] then
 						local power = fleetPower(model)
 						enemyFleets[#enemyFleets + 1] = { tile = tile, model = model, power = power }
@@ -4346,11 +4347,11 @@ local function managerFleets(country)
 				end
 			end
 		else
-			local owner = tileCountryName(tile)
+			local owner = DSHMap.tileCountryName(tile)
 			if owner and enemySet[owner] then
 				local coastal = false
 				for _, n in ipairs(cache.adj[tile] or {}) do
-					if isSea(n) then coastal = true; seaTargets[n] = true end
+					if DSHMap.isSea(n) then coastal = true; seaTargets[n] = true end
 				end
 				if coastal and not tileInCombat(tile) then landingTargets[#landingTargets + 1] = tile end
 			end
@@ -4361,15 +4362,15 @@ local function managerFleets(country)
 	if #landingTargets == 0 and #enemyFleets == 0 and #portTiles == 0 then return end
 	local cityPriority = {}
 	for name in pairs(enemySet) do
-		local obj = countryByName[name]
-		local cities = obj and getChild(obj, "Cities")
+		local obj = DSHMap.countryByName[name]
+		local cities = obj and DSHUtil.getChild(obj, "Cities")
 		if cities then
 			for _, city in ipairs(cities:GetChildren()) do
-				local tn = getAttr(city, "tileName")
+				local tn = DSHUtil.getAttr(city, "tileName")
 				local ct = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
 				if ct then
 					local prio = 80
-					if getAttr(city, "isCapital") == true then prio = 180 end
+					if DSHUtil.getAttr(city, "isCapital") == true then prio = 180 end
 					if (cityPriority[ct] or 0) < prio then cityPriority[ct] = prio end
 				end
 			end
@@ -4378,7 +4379,7 @@ local function managerFleets(country)
 	local landingBase = {}
 	for _, tile in ipairs(landingTargets) do
 		local score = 0
-		if getAttr(tile, "terrain") == "urban" then score += 120 end
+		if DSHUtil.getAttr(tile, "terrain") == "urban" then score += 120 end
 		local model = findEnemyModelOnTile(tile, enemySet)
 		if model then score -= combatScore(model) * 0.02 + 40 else score += 60 end
 		score += cityPriority[tile] or 0
@@ -4398,9 +4399,9 @@ local function managerFleets(country)
 	for _, entry in ipairs(fleets) do
 		local fleet = entry.fleet
 		local currentTile = entry.tile
-		local last = lastFleetOrder[fleet]
-		local fleetState = getAttr(fleet, "state")
-		local currentTargetAttr = getAttr(fleet, "targetTile")
+		local last = DSHState.lastFleetOrder[fleet]
+		local fleetState = DSHUtil.getAttr(fleet, "state")
+		local currentTargetAttr = DSHUtil.getAttr(fleet, "targetTile")
 		local cooldown = (fleetState == "Moving") and 40 or 8
 		if last and last.combat then cooldown = 3 end
 		if not last or (clock - last.t) > cooldown then
@@ -4408,12 +4409,12 @@ local function managerFleets(country)
 			local fleetInCombat = false
 			for _, other in ipairs(currentTile:GetChildren()) do
 				if other:IsA("Model") and other ~= fleet then
-					local oc = getAttr(other, "country")
+					local oc = DSHUtil.getAttr(other, "country")
 					if type(oc) == "string" and oc ~= country.Name then fleetInCombat = true; break end
 				end
 			end
 			if fleetInCombat then
-				lastFleetOrder[fleet] = { t = clock, target = currentTile, combat = true }
+				DSHState.lastFleetOrder[fleet] = { t = clock, target = currentTile, combat = true }
 			end
 			local targetTile = nil
 			local path = nil
@@ -4498,8 +4499,8 @@ local function managerFleets(country)
 			end
 			if not fleetInCombat and path and targetTile then
 				local alreadyMovingThere = fleetState == "Moving" and currentTargetAttr ~= nil and (currentTargetAttr == path[2].Name or currentTargetAttr == targetTile.Name)
-				if not alreadyMovingThere then fire(FleetRemotes.MoveFleet, path, fleet); markAction() end
-				lastFleetOrder[fleet] = { t = clock, target = targetTile }
+				if not alreadyMovingThere then DSHUtil.fire(DSHRemotes.FleetRemotes.MoveFleet, path, fleet); DSHUtil.markAction() end
+				DSHState.lastFleetOrder[fleet] = { t = clock, target = targetTile }
 			end
 		end
 	end
@@ -4508,31 +4509,31 @@ end
 -- ============================================================================
 -- Airforce
 -- ============================================================================
-local lastAirDeploy = -1000
-local lastAirfieldTry = {}
-local airTargetCache = { t = -1000, country = nil, key = nil, tiles = {} }
+ DSHState.lastAirDeploy = -1000
+ DSHState.lastAirfieldTry = {}
+ DSHState.airTargetCache = { t = -1000, country = nil, key = nil, tiles = {} }
 local function managerAirforce(country)
 	if Config.AirShare <= 0 then return end
-	local cities = getChild(country, "Cities")
-	local techs = getChild(country, "Techs")
+	local cities = DSHUtil.getChild(country, "Cities")
+	local techs = DSHUtil.getChild(country, "Techs")
 	if not cities or not techs then return end
-	local airforce = getChild(country, "Airforce")
-	local money = getAttr(country, "money", 0) or 0
+	local airforce = DSHUtil.getChild(country, "Airforce")
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local wish = getResearchWish(country, 250000)
-	local baseCost = (airforce and getAttr(airforce, "airfieldBaseUpgradeCost", 15000)) or 15000
-	local perLevel = (airforce and getAttr(airforce, "airfieldUpgradeCostPerLvl", 1000)) or 1000
-	local maxLvl = (airforce and getAttr(airforce, "airfieldUpgradeLimit", getAttr(airforce, "airfieldMaxLvl", 4))) or 4
-	local buildCost = (airforce and getAttr(airforce, "airfieldCost", 50000)) or 50000
+	local baseCost = (airforce and DSHUtil.getAttr(airforce, "airfieldBaseUpgradeCost", 15000)) or 15000
+	local perLevel = (airforce and DSHUtil.getAttr(airforce, "airfieldUpgradeCostPerLvl", 1000)) or 1000
+	local maxLvl = (airforce and DSHUtil.getAttr(airforce, "airfieldUpgradeLimit", DSHUtil.getAttr(airforce, "airfieldMaxLvl", 4))) or 4
+	local buildCost = (airforce and DSHUtil.getAttr(airforce, "airfieldCost", 50000)) or 50000
 	local ranges = {
-		["Fighter I"] = (airforce and getAttr(airforce, "FighterIRange", 100)) or 100,
-		["Fighter II"] = (airforce and getAttr(airforce, "FighterIIRange", 150)) or 150,
-		["CAS I"] = (airforce and getAttr(airforce, "CASIRange", 100)) or 100,
-		["CAS II"] = (airforce and getAttr(airforce, "CASIIRange", 150)) or 150,
-		["Bomber I"] = (airforce and getAttr(airforce, "BomberIRange", 125)) or 125,
-		["Bomber II"] = (airforce and getAttr(airforce, "BomberIIRange", 175)) or 175,
+		["Fighter I"] = (airforce and DSHUtil.getAttr(airforce, "FighterIRange", 100)) or 100,
+		["Fighter II"] = (airforce and DSHUtil.getAttr(airforce, "FighterIIRange", 150)) or 150,
+		["CAS I"] = (airforce and DSHUtil.getAttr(airforce, "CASIRange", 100)) or 100,
+		["CAS II"] = (airforce and DSHUtil.getAttr(airforce, "CASIIRange", 150)) or 150,
+		["Bomber I"] = (airforce and DSHUtil.getAttr(airforce, "BomberIRange", 125)) or 125,
+		["Bomber II"] = (airforce and DSHUtil.getAttr(airforce, "BomberIIRange", 175)) or 175,
 	}
-	local maxRangeCoef = math.max(1, (airforce and getAttr(airforce, "maxAirfieldRangeCoef", 1)) or 1)
-	local cache = getMapCache()
+	local maxRangeCoef = math.max(1, (airforce and DSHUtil.getAttr(airforce, "maxAirfieldRangeCoef", 1)) or 1)
+	local cache = DSHMap.getMapCache()
 	local map = cache.map
 	local airMap = Workspace:FindFirstChild("AirMap")
 	local enemies = enemyNames(country)
@@ -4543,11 +4544,11 @@ local function managerAirforce(country)
 	local bestCity = nil
 	for _, city in ipairs(cities:GetChildren()) do
 		local airfield = city:FindFirstChild("Airfield")
-		local tileName = getAttr(city, "tileName")
+		local tileName = DSHUtil.getAttr(city, "tileName")
 		local tile = map and tileName and map:FindFirstChild(tostring(tileName)) or nil
 		if airfield then
 			airfields[#airfields + 1] = { city = city, airfield = airfield, tile = tile }
-		elseif bestCity == nil or getAttr(city, "isCapital") == true then
+		elseif bestCity == nil or DSHUtil.getAttr(city, "isCapital") == true then
 			bestCity = { city = city, tile = tile }
 		end
 	end
@@ -4565,19 +4566,19 @@ local function managerAirforce(country)
 	else
 		targetKey = "prep:" .. tostring(prepName)
 	end
-	if airTargetCache.country ~= country or airTargetCache.key ~= targetKey or os.clock() - airTargetCache.t > 5 then
+	if DSHState.airTargetCache.country ~= country or DSHState.airTargetCache.key ~= targetKey or os.clock() - DSHState.airTargetCache.t > 5 then
 		local tiles = {}
 		if next(targetSet) ~= nil then
 			for _, tile in ipairs(cache.tiles) do
-				if not isSea(tile) then
-					local owner = tileCountryName(tile)
+				if not DSHMap.isSea(tile) then
+					local owner = DSHMap.tileCountryName(tile)
 					if owner and targetSet[owner] then tiles[#tiles + 1] = tile end
 				end
 			end
 		end
-		airTargetCache.t = os.clock(); airTargetCache.country = country; airTargetCache.key = targetKey; airTargetCache.tiles = tiles
+		DSHState.airTargetCache.t = os.clock(); DSHState.airTargetCache.country = country; DSHState.airTargetCache.key = targetKey; DSHState.airTargetCache.tiles = tiles
 	end
-	local targetTiles = airTargetCache.tiles
+	local targetTiles = DSHState.airTargetCache.tiles
 	local function nearestTargetDist(tile)
 		if not tile then return math.huge end
 		local best = math.huge
@@ -4588,15 +4589,15 @@ local function managerAirforce(country)
 		return best
 	end
 	local function tryBuildAirfield(city)
-		local ok = invoke(PlanesRemotes.TryBuildAiport, city)
-		if not ok then ok = invoke(PlanesRemotes.TryUpgradeAirfield, city) end
+		local ok = DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryBuildAiport, city)
+		if not ok then ok = DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryUpgradeAirfield, city) end
 		if not ok then
-			for _, rem in ipairs(PlanesRemotes:GetChildren()) do
+			for _, rem in ipairs(DSHRemotes.PlanesRemotes:GetChildren()) do
 				local lname = string.lower(rem.Name)
 				if rem:IsA("RemoteFunction") and (string.find(lname, "airport", 1, true) or string.find(lname, "airfield", 1, true))
 					and (string.find(lname, "build", 1, true) or string.find(lname, "construct", 1, true)
 					or string.find(lname, "purchase", 1, true) or string.find(lname, "create", 1, true)) then
-					ok = invoke(rem, city)
+					ok = DSHUtil.invoke(rem, city)
 					if ok then break end
 				end
 			end
@@ -4605,8 +4606,8 @@ local function managerAirforce(country)
 	end
 	if #airfields == 0 then
 		-- No airfield yet: construct the first one in our capital.
-		if bestCity and money >= buildCost + 15000 + wish and canCall("airfieldBuild", 20) then
-			if tryBuildAirfield(bestCity.city) then markAction() end
+		if bestCity and money >= buildCost + 15000 + wish and DSHUtil.canCall("airfieldBuild", 20) then
+			if tryBuildAirfield(bestCity.city) then DSHUtil.markAction() end
 		end
 		return
 	end
@@ -4619,17 +4620,17 @@ local function managerAirforce(country)
 		for _, entry in ipairs(airfields) do
 			if entry.tile and nearestTargetDist(entry.tile) <= maxReach then hasForward = true; break end
 		end
-		if not hasForward and money >= buildCost + 12000 + wish and canCall("airfieldBuildForward", 20) then
+		if not hasForward and money >= buildCost + 12000 + wish and DSHUtil.canCall("airfieldBuildForward", 20) then
 			local bestCityNear, bestDist = nil, math.huge
 			for _, city in ipairs(cities:GetChildren()) do
 				if not city:FindFirstChild("Airfield") then
-					local tileName = getAttr(city, "tileName")
+					local tileName = DSHUtil.getAttr(city, "tileName")
 					local tile = map and tileName and map:FindFirstChild(tostring(tileName)) or nil
 					local d = nearestTargetDist(tile)
 					if d < bestDist then bestDist = d; bestCityNear = city end
 				end
 			end
-			if bestCityNear and tryBuildAirfield(bestCityNear) then markAction() end
+			if bestCityNear and tryBuildAirfield(bestCityNear) then DSHUtil.markAction() end
 		end
 	end
 	for _, entry in ipairs(airfields) do
@@ -4641,7 +4642,7 @@ local function managerAirforce(country)
 	for _, entry in ipairs(airfields) do byDist[#byDist + 1] = entry end
 	table.sort(byDist, function(a, b)
 		if a.dist ~= b.dist then return a.dist < b.dist end
-		return (getAttr(a.airfield, "planeCount", 0) or 0) > (getAttr(b.airfield, "planeCount", 0) or 0)
+		return (DSHUtil.getAttr(a.airfield, "planeCount", 0) or 0) > (DSHUtil.getAttr(b.airfield, "planeCount", 0) or 0)
 	end)
 	local prioritySet = {}
 	if #targetTiles > 0 then
@@ -4650,58 +4651,58 @@ local function managerAirforce(country)
 		end
 		for _, entry in ipairs(airfields) do
 			local wantPrio = prioritySet[entry.city] == true
-			local hasPrio = (getAttr(entry.airfield, "priority", 0) or 0) > 0
-			if wantPrio ~= hasPrio and canCall("airfieldPriority_" .. entry.city.Name, 20) then
-				fire(PlanesRemotes.SetAirfieldPriority, entry.city, wantPrio)
+			local hasPrio = (DSHUtil.getAttr(entry.airfield, "priority", 0) or 0) > 0
+			if wantPrio ~= hasPrio and DSHUtil.canCall("airfieldPriority_" .. entry.city.Name, 20) then
+				DSHUtil.fire(DSHRemotes.PlanesRemotes.SetAirfieldPriority, entry.city, wantPrio)
 			end
 		end
 	else
 		for _, entry in ipairs(airfields) do
-			if (getAttr(entry.airfield, "priority", 0) or 0) <= 0 and canCall("airfieldPriority_" .. entry.city.Name, 20) then
-				fire(PlanesRemotes.SetAirfieldPriority, entry.city, true)
+			if (DSHUtil.getAttr(entry.airfield, "priority", 0) or 0) <= 0 and DSHUtil.canCall("airfieldPriority_" .. entry.city.Name, 20) then
+				DSHUtil.fire(DSHRemotes.PlanesRemotes.SetAirfieldPriority, entry.city, true)
 			end
 		end
 	end
 	-- Upgrade the forward airfield first (range and capacity).
 	local upgradeEntry = byDist[1] or airfields[1]
-	local level = getAttr(upgradeEntry.airfield, "level", 1) or 1
+	local level = DSHUtil.getAttr(upgradeEntry.airfield, "level", 1) or 1
 	if level < maxLvl then
 		local cost = baseCost + level * perLevel
-		if money >= cost + 10000 + wish and canCall("airfieldUpgrade", 8) then
-			invoke(PlanesRemotes.TryUpgradeAirfield, upgradeEntry.city); markAction()
+		if money >= cost + 10000 + wish and DSHUtil.canCall("airfieldUpgrade", 8) then
+			DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryUpgradeAirfield, upgradeEntry.city); DSHUtil.markAction()
 		end
 	end
-	local items = getChild(country, "ProductionItems")
+	local items = DSHUtil.getChild(country, "ProductionItems")
 	if items then
-		local hStock = getAttr(items:FindFirstChild("Hydrogen Bomb"), "stock", 0) or 0
-		local nStock = getAttr(items:FindFirstChild("Nuke"), "stock", 0) or 0
+		local hStock = DSHUtil.getAttr(items:FindFirstChild("Hydrogen Bomb"), "stock", 0) or 0
+		local nStock = DSHUtil.getAttr(items:FindFirstChild("Nuke"), "stock", 0) or 0
 		local wanted = nil
 		if hStock >= 1 then wanted = "Hydrogen Bomb" elseif nStock >= 1 then wanted = "Nuke" end
-		if wanted and getAttr(country, "warhead") ~= wanted and canCall("setWarhead", 20) then
-			fire(PlanesRemotes.SetWarhead, wanted)
+		if wanted and DSHUtil.getAttr(country, "warhead") ~= wanted and DSHUtil.canCall("setWarhead", 20) then
+			DSHUtil.fire(DSHRemotes.PlanesRemotes.SetWarhead, wanted)
 		end
 	end
 	if not atWar then return end
-	if os.clock() - lastAirDeploy < 10 then return end
+	if os.clock() - DSHState.lastAirDeploy < 10 then return end
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	local enemyCityPrio = {}
 	for name in pairs(enemySet) do
-		local obj = countryByName[name]
-		local cl = obj and getChild(obj, "Cities")
+		local obj = DSHMap.countryByName[name]
+		local cl = obj and DSHUtil.getChild(obj, "Cities")
 		if cl then
 			for _, city in ipairs(cl:GetChildren()) do
-				local tn = getAttr(city, "tileName")
+				local tn = DSHUtil.getAttr(city, "tileName")
 				local ct = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
 				if ct then
 					local prio = 60
-					if getAttr(city, "isCapital") == true then prio = 160 end
+					if DSHUtil.getAttr(city, "isCapital") == true then prio = 160 end
 					if (enemyCityPrio[ct] or 0) < prio then enemyCityPrio[ct] = prio end
 				end
 			end
 		end
 	end
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	local myHex = typeof(myColor) == "Color3" and myColor:ToHex() or nil
 	-- Score enemy air regions: prefer regions with enemy units, cities/capitals
 	-- and enemy transports heading for our coast.
@@ -4709,33 +4710,33 @@ local function managerAirforce(country)
 	local regionTarget = {}
 	local regionEnemyTile = {}
 	for _, tile in ipairs(cache.tiles) do
-		local regionName = getAttr(tile, "airRegion")
+		local regionName = DSHUtil.getAttr(tile, "airRegion")
 		if regionName then
 			local score = 0
 			local target = nil
-			if not isSea(tile) then
-				local owner = tileCountryName(tile)
+			if not DSHMap.isSea(tile) then
+				local owner = DSHMap.tileCountryName(tile)
 				if owner and enemySet[owner] then
 					score += 12
 					local model = findEnemyModelOnTile(tile, enemySet)
 					if model then score += 60 + math.min(combatScore(model), 120) * 0.5 end
-					if getAttr(tile, "terrain") == "urban" then score += 80 end
+					if DSHUtil.getAttr(tile, "terrain") == "urban" then score += 80 end
 					score += enemyCityPrio[tile] or 0
 					if regionEnemyTile[regionName] == nil then regionEnemyTile[regionName] = tile end
 					if (enemyCityPrio[tile] or 0) > 0 or score >= 80 then target = tile end
-				elseif myHex and tileColorHex(tile) == myHex then
+				elseif myHex and DSHMap.tileColorHex(tile) == myHex then
 					local model = findEnemyModelOnTile(tile, enemySet)
 					if model then score += 55 end
 				end
 			else
 				for _, model in ipairs(tile:GetChildren()) do
 					if model:IsA("Model") then
-						local fc = getAttr(model, "country")
+						local fc = DSHUtil.getAttr(model, "country")
 						if type(fc) == "string" and enemySet[fc] then
 							local _, _, loaded = fleetPower(model)
 							if loaded > 0 and myHex then
 								for _, n in ipairs(cache.adj[tile] or {}) do
-									if not isSea(n) and tileColorHex(n) == myHex then
+									if not DSHMap.isSea(n) and DSHMap.tileColorHex(n) == myHex then
 										score += 110
 										target = tile
 										break
@@ -4755,22 +4756,22 @@ local function managerAirforce(country)
 		end
 	end
 	table.sort(airfields, function(a, b)
-		local pa = getAttr(a.airfield, "planeCount", 0) or 0
-		local pb = getAttr(b.airfield, "planeCount", 0) or 0
+		local pa = DSHUtil.getAttr(a.airfield, "planeCount", 0) or 0
+		local pb = DSHUtil.getAttr(b.airfield, "planeCount", 0) or 0
 		if pa ~= pb then return pa > pb end
 		if a.dist ~= b.dist then return a.dist < b.dist end
-		return (getAttr(a.airfield, "level", 1) or 1) > (getAttr(b.airfield, "level", 1) or 1)
+		return (DSHUtil.getAttr(a.airfield, "level", 1) or 1) > (DSHUtil.getAttr(b.airfield, "level", 1) or 1)
 	end)
 	local clock = os.clock()
 	local deployed, tried = 0, 0
 	for _, entry in ipairs(airfields) do
 		if deployed >= 2 or tried >= 6 then break end
 		local airfield = entry.airfield
-		local planeCount = getAttr(airfield, "planeCount", 0) or 0
+		local planeCount = DSHUtil.getAttr(airfield, "planeCount", 0) or 0
 		if planeCount > 0 and entry.tile then
-			local lastTry = lastAirfieldTry[entry.city]
+			local lastTry = DSHState.lastAirfieldTry[entry.city]
 			if not lastTry or clock - lastTry > 12 then
-				local data = jdec(getAttr(airfield, "planeData"), {})
+				local data = DSHUtil.jdec(DSHUtil.getAttr(airfield, "planeData"), {})
 				if type(data) ~= "table" then data = {} end
 				local have = {}
 				local any = false
@@ -4780,7 +4781,7 @@ local function managerAirforce(country)
 					if n > 0 then any = true end
 				end
 				if any then
-					local lvl = getAttr(airfield, "level", 1) or 1
+					local lvl = DSHUtil.getAttr(airfield, "level", 1) or 1
 					local levelCoef = 1
 					if maxRangeCoef > 1 and maxLvl > 1 then
 						levelCoef = 1 + math.clamp((lvl - 1) / (maxLvl - 1), 0, 1) * (maxRangeCoef - 1)
@@ -4817,31 +4818,31 @@ local function managerAirforce(country)
 							else planeData[planeName] = 0 end
 						end
 						if sendAny and targetTile then
-							local items2 = getChild(country, "ProductionItems")
-							local nStock2 = getAttr(items2 and items2:FindFirstChild("Nuke"), "stock", 0) or 0
+							local items2 = DSHUtil.getChild(country, "ProductionItems")
+							local nStock2 = DSHUtil.getAttr(items2 and items2:FindFirstChild("Nuke"), "stock", 0) or 0
 							local bomberII = planeData["Bomber II"] or 0
 							local useNuke = nStock2 >= 1 and bomberII > 0
 							if useNuke then
 								local nukeRange = (ranges["Bomber II"] or 175) * levelCoef
 								local tdist = (entry.tile.Position - targetTile.Position).Magnitude
-								if isSea(targetTile) or tdist > nukeRange + 1 then
+								if DSHMap.isSea(targetTile) or tdist > nukeRange + 1 then
 									targetTile = regionEnemyTile[bestRegion]
-									useNuke = targetTile ~= nil and not isSea(targetTile) and (entry.tile.Position - targetTile.Position).Magnitude <= nukeRange + 1
+									useNuke = targetTile ~= nil and not DSHMap.isSea(targetTile) and (entry.tile.Position - targetTile.Position).Magnitude <= nukeRange + 1
 								end
 							end
 							local ok, result
 							if useNuke and targetTile then
 								planeData["Bomber II"] = math.min(bomberII, 1)
-								ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, targetTile, planeData, "nuke")
+								ok, result = DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryDeployPlanes, entry.city, targetTile, planeData, "nuke")
 							elseif airTile then
-								ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, airTile, planeData)
+								ok, result = DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryDeployPlanes, entry.city, airTile, planeData)
 							end
 							tried += 1
-							lastAirfieldTry[entry.city] = clock
+							DSHState.lastAirfieldTry[entry.city] = clock
 							if ok then
-								lastAirDeploy = clock
+								DSHState.lastAirDeploy = clock
 								deployed += 1
-								markAction()
+								DSHUtil.markAction()
 							end
 						end
 					end
@@ -4849,20 +4850,20 @@ local function managerAirforce(country)
 			end
 		end
 	end
-	if deployed == 0 then lastAirDeploy = clock end
+	if deployed == 0 then DSHState.lastAirDeploy = clock end
 end
 
 -- ============================================================================
 -- Tile projects
 -- ============================================================================
 local function isOwnTile(tile, myColorHex)
-	return not isSea(tile) and tileColorHex(tile) == myColorHex
+	return not DSHMap.isSea(tile) and DSHMap.tileColorHex(tile) == myColorHex
 end
 
 local function isBorderTile(tile, enemySet, cache)
 	for _, n in ipairs(cache.adj[tile] or {}) do
-		if not isSea(n) then
-			local owner = tileCountryName(n)
+		if not DSHMap.isSea(n) then
+			local owner = DSHMap.tileCountryName(n)
 			if owner and enemySet[owner] then return true end
 		end
 	end
@@ -4870,19 +4871,19 @@ local function isBorderTile(tile, enemySet, cache)
 end
 
 local function managerTileProjects(country)
-	local techs = getChild(country, "Techs")
+	local techs = DSHUtil.getChild(country, "Techs")
 	if not techs then return end
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return end
 	local myColorHex = myColor:ToHex()
-	local money = getAttr(country, "money", 0) or 0
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	local stagingSet = getStagingTargets(country)
 	for name in pairs(stagingSet) do enemySet[name] = true end
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	local borderTiles = {}
 	local interiorTiles = {}
 	local coastalTiles = {}
@@ -4891,65 +4892,65 @@ local function managerTileProjects(country)
 			local isBorder = next(enemySet) ~= nil and isBorderTile(tile, enemySet, cache)
 			if isBorder then borderTiles[#borderTiles + 1] = tile end
 			local coastal = false
-			for _, n in ipairs(cache.adj[tile] or {}) do if isSea(n) then coastal = true; break end end
+			for _, n in ipairs(cache.adj[tile] or {}) do if DSHMap.isSea(n) then coastal = true; break end end
 			if coastal then coastalTiles[#coastalTiles + 1] = tile end
-			if not isBorder and not coastal and not tileHasModel(tile) then interiorTiles[#interiorTiles + 1] = tile end
+			if not isBorder and not coastal and not DSHMap.tileHasModel(tile) then interiorTiles[#interiorTiles + 1] = tile end
 		end
 	end
-	if isTechDone(country, "Industry II") and money >= 100000 + 25000 + wish and canCall("experimentalFacility", 20) then
-		local hasFacility = (getAttr(country, "experimentalFacilities", 0) or 0) > 0
+	if isTechDone(country, "Industry II") and money >= 100000 + 25000 + wish and DSHUtil.canCall("experimentalFacility", 20) then
+		local hasFacility = (DSHUtil.getAttr(country, "experimentalFacilities", 0) or 0) > 0
 		if not hasFacility then
 			for _, tile in ipairs(cache.tiles) do
 				if isOwnTile(tile, myColorHex) then
-					if getAttr(tile, "hasExperimentalFacility") == true or getAttr(tile, "experimentalFacilityBuildStart") then hasFacility = true; break end
+					if DSHUtil.getAttr(tile, "hasExperimentalFacility") == true or DSHUtil.getAttr(tile, "experimentalFacilityBuildStart") then hasFacility = true; break end
 				end
 			end
 		end
 		if not hasFacility then
 			for _, tile in ipairs(interiorTiles) do
-				local hasOther = getAttr(tile, "fortLevel", 0) > 0 or getAttr(tile, "hasMissileSilo") == true or getAttr(tile, "hasCoastalBattery") == true
-				if not hasOther and not getAttr(tile, "experimentalFacilityBuildStart") then
-					fire(TileProjectRemotes.PurchaseExperimentalFacility, tile); markAction(); money -= 100000; break
+				local hasOther = DSHUtil.getAttr(tile, "fortLevel", 0) > 0 or DSHUtil.getAttr(tile, "hasMissileSilo") == true or DSHUtil.getAttr(tile, "hasCoastalBattery") == true
+				if not hasOther and not DSHUtil.getAttr(tile, "experimentalFacilityBuildStart") then
+					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseExperimentalFacility, tile); DSHUtil.markAction(); money -= 100000; break
 				end
 			end
 		end
 	end
-	if next(enemySet) ~= nil and canCall("fortBuy", 2) then
-		local fortPrice = getAttr(techs, "tileFortPrice", 5000) or 5000
+	if next(enemySet) ~= nil and DSHUtil.canCall("fortBuy", 2) then
+		local fortPrice = DSHUtil.getAttr(techs, "tileFortPrice", 5000) or 5000
 		for _, tile in ipairs(borderTiles) do
-			local level = getAttr(tile, "fortLevel", 0) or 0
-			local building = getAttr(tile, "fortBuildStart") or getAttr(tile, "fortBuildQueue")
+			local level = DSHUtil.getAttr(tile, "fortLevel", 0) or 0
+			local building = DSHUtil.getAttr(tile, "fortBuildStart") or DSHUtil.getAttr(tile, "fortBuildQueue")
 			if level < 3 and not building and money >= fortPrice * 2 + 8000 + wish then
-				if canCall("fortTile_" .. tile.Name, 15) then fire(TileProjectRemotes.PurchaseFort, tile); markAction(); break end
+				if DSHUtil.canCall("fortTile_" .. tile.Name, 15) then DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseFort, tile); DSHUtil.markAction(); break end
 			end
 		end
 	end
-	if isTechDone(country, "Coastal Defences") and money >= 30000 + 15000 + wish and canCall("coastalBattery", 12) then
+	if isTechDone(country, "Coastal Defences") and money >= 30000 + 15000 + wish and DSHUtil.canCall("coastalBattery", 12) then
 		for _, tile in ipairs(coastalTiles) do
-			if getAttr(tile, "hasCoastalBattery") ~= true and not getAttr(tile, "coastalBatteryBuildStart") then
-				fire(TileProjectRemotes.PurchaseCoastalBattery, tile); markAction(); break
+			if DSHUtil.getAttr(tile, "hasCoastalBattery") ~= true and not DSHUtil.getAttr(tile, "coastalBatteryBuildStart") then
+				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseCoastalBattery, tile); DSHUtil.markAction(); break
 			end
 		end
 	end
-	if isTechDone(country, "Ballistic Missiles I") and money >= 60000 + 25000 + wish and canCall("missileSilo", 12) then
+	if isTechDone(country, "Ballistic Missiles I") and money >= 60000 + 25000 + wish and DSHUtil.canCall("missileSilo", 12) then
 		for _, tile in ipairs(interiorTiles) do
-			if getAttr(tile, "hasMissileSilo") ~= true and not getAttr(tile, "missileSiloBuildStart") then
-				fire(TileProjectRemotes.PurchaseMissileSilo, tile); markAction(); money -= 15000; break
+			if DSHUtil.getAttr(tile, "hasMissileSilo") ~= true and not DSHUtil.getAttr(tile, "missileSiloBuildStart") then
+				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseMissileSilo, tile); DSHUtil.markAction(); money -= 15000; break
 			end
 		end
 	end
-	if money >= 250000 + wish and canCall("infrastructure", 25) then
+	if money >= 250000 + wish and DSHUtil.canCall("infrastructure", 25) then
 		if isTechDone(country, "Railways") then
 			for _, tile in ipairs(interiorTiles) do
-				if getAttr(tile, "hasRailway") ~= true and not getAttr(tile, "railwayDoneAt") then
-					fire(TileProjectRemotes.PurchaseRailway, tile); markAction(); break
+				if DSHUtil.getAttr(tile, "hasRailway") ~= true and not DSHUtil.getAttr(tile, "railwayDoneAt") then
+					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseRailway, tile); DSHUtil.markAction(); break
 				end
 			end
 		end
 		if isTechDone(country, "Bridges") then
 			for _, tile in ipairs(borderTiles) do
-				if not getAttr(tile, "bridgeBuildStart") then
-					fire(TileProjectRemotes.PurchaseBridge, tile); markAction(); break
+				if not DSHUtil.getAttr(tile, "bridgeBuildStart") then
+					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseBridge, tile); DSHUtil.markAction(); break
 				end
 			end
 		end
@@ -4960,40 +4961,40 @@ end
 -- Strikes & Missiles
 -- ============================================================================
 local function managerStrikes(country)
-	if not StrikesCommon then return end
+	if not DSHModules.StrikesCommon then return end
 	if Config.Aggression < 40 and #enemyNames(country) == 0 then return end
 	local enemies = enemyNames(country)
 	if #enemies == 0 then return end
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
-	local money = getAttr(country, "money", 0) or 0
-	local cache = getMapCache()
+	local money = DSHUtil.getAttr(country, "money", 0) or 0
+	local cache = DSHMap.getMapCache()
 	local droneStock = 0
-	local items = getChild(country, "ProductionItems")
-	if items and items:FindFirstChild("Drones") then droneStock = getAttr(items.Drones, "stock", 0) or 0 end
+	local items = DSHUtil.getChild(country, "ProductionItems")
+	if items and items:FindFirstChild("Drones") then droneStock = DSHUtil.getAttr(items.Drones, "stock", 0) or 0 end
 	for _, tile in ipairs(cache.tiles) do
-		if not isSea(tile) then
-			local owner = tileCountryName(tile)
+		if not DSHMap.isSea(tile) then
+			local owner = DSHMap.tileCountryName(tile)
 			if owner and enemySet[owner] then
 				local model = findEnemyModelOnTile(tile, enemySet)
-				if model and getAttr(model, "state") ~= nil then
-					if droneStock >= 1 and StrikesCommon.GetDroneBlockReason then
-						local ok, reason = pcall(StrikesCommon.GetDroneBlockReason, country, tile)
-						if ok and reason == nil and canCall("droneStrike", 12) then
-							local res = invoke(StrikeRemotes.UseStrike, tile, "drone")
-							if res then droneStock -= 1; markAction() end
+				if model and DSHUtil.getAttr(model, "state") ~= nil then
+					if droneStock >= 1 and DSHModules.StrikesCommon.GetDroneBlockReason then
+						local ok, reason = pcall(DSHModules.StrikesCommon.GetDroneBlockReason, country, tile)
+						if ok and reason == nil and DSHUtil.canCall("droneStrike", 12) then
+							local res = DSHUtil.invoke(DSHRemotes.StrikeRemotes.UseStrike, tile, "drone")
+							if res then droneStock -= 1; DSHUtil.markAction() end
 						end
 					end
-					if StrikesCommon.HasGas and StrikesCommon.HasGas(country) and StrikesCommon.gas and money >= (StrikesCommon.gas.price or 0) + 30000 then
-						if StrikesCommon.GetGasBlockReason then
-							local ok, reason = pcall(StrikesCommon.GetGasBlockReason, country, tile)
-							if ok and reason == nil and canCall("gasStrike", 25) then
-								local res = invoke(StrikeRemotes.UseStrike, tile, "gas")
-								if res then markAction() end
+					if DSHModules.StrikesCommon.HasGas and DSHModules.StrikesCommon.HasGas(country) and DSHModules.StrikesCommon.gas and money >= (DSHModules.StrikesCommon.gas.price or 0) + 30000 then
+						if DSHModules.StrikesCommon.GetGasBlockReason then
+							local ok, reason = pcall(DSHModules.StrikesCommon.GetGasBlockReason, country, tile)
+							if ok and reason == nil and DSHUtil.canCall("gasStrike", 25) then
+								local res = DSHUtil.invoke(DSHRemotes.StrikeRemotes.UseStrike, tile, "gas")
+								if res then DSHUtil.markAction() end
 							end
 						end
 					end
-					if canCall("strikeScan", 3) then break end
+					if DSHUtil.canCall("strikeScan", 3) then break end
 				end
 			end
 		end
@@ -5006,45 +5007,45 @@ local function managerMissiles(country)
 	if #enemies == 0 then return end
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
-	local myColor = getAttr(country, "color")
+	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return end
 	local myHex = myColor:ToHex()
-	local cache = getMapCache()
+	local cache = DSHMap.getMapCache()
 	local silos = {}
 	for _, tile in ipairs(cache.tiles) do
-		if not isSea(tile) and tileColorHex(tile) == myHex and getAttr(tile, "hasMissileSilo") == true then silos[#silos + 1] = tile end
+		if not DSHMap.isSea(tile) and DSHMap.tileColorHex(tile) == myHex and DSHUtil.getAttr(tile, "hasMissileSilo") == true then silos[#silos + 1] = tile end
 	end
 	if #silos == 0 then return end
-	local items = getChild(country, "ProductionItems")
+	local items = DSHUtil.getChild(country, "ProductionItems")
 	if not items then return end
 	local target = nil
 	for _, tile in ipairs(cache.tiles) do
-		if not isSea(tile) then
-			local owner = tileCountryName(tile)
+		if not DSHMap.isSea(tile) then
+			local owner = DSHMap.tileCountryName(tile)
 			if owner and enemySet[owner] then
-				if getAttr(tile, "terrain") == "urban" then target = tile; break
+				if DSHUtil.getAttr(tile, "terrain") == "urban" then target = tile; break
 				elseif not target and findEnemyModelOnTile(tile, enemySet) then target = tile end
 			end
 		end
 	end
 	if not target then return end
 	local nukeItem = items:FindFirstChild("Nuke")
-	if nukeItem and (getAttr(nukeItem, "stock", 0) or 0) >= 1 and canCall("nukeLaunch", 25) then
-		local ok = invoke(TileProjectRemotes.LaunchMissile, silos, target, "nuke")
-		if ok then markAction() end
+	if nukeItem and (DSHUtil.getAttr(nukeItem, "stock", 0) or 0) >= 1 and DSHUtil.canCall("nukeLaunch", 25) then
+		local ok = DSHUtil.invoke(DSHRemotes.TileProjectRemotes.LaunchMissile, silos, target, "nuke")
+		if ok then DSHUtil.markAction() end
 		return
 	end
-	local siloLevel = getAttr(silos[1], "missileSiloLevel", 1) or 1
+	local siloLevel = DSHUtil.getAttr(silos[1], "missileSiloLevel", 1) or 1
 	local missileName = nil
-	if CountryProductionCommon and CountryProductionCommon.GetMissileItemName then
-		missileName = CountryProductionCommon.GetMissileItemName(siloLevel)
+	if DSHModules.CountryProductionCommon and DSHModules.CountryProductionCommon.GetMissileItemName then
+		missileName = DSHModules.CountryProductionCommon.GetMissileItemName(siloLevel)
 	else
 		missileName = ({ "Short-Range Missiles", "Intermediate-Range Missile", "Intercontinental Missile" })[math.clamp(math.floor(siloLevel), 1, 3)]
 	end
 	local missileItem = missileName and items:FindFirstChild(missileName)
-	if missileItem and (getAttr(missileItem, "stock", 0) or 0) >= 1 and canCall("missileLaunch", 12) then
-		local ok = invoke(TileProjectRemotes.LaunchMissile, silos, target, "missile")
-		if ok then markAction() end
+	if missileItem and (DSHUtil.getAttr(missileItem, "stock", 0) or 0) >= 1 and DSHUtil.canCall("missileLaunch", 12) then
+		local ok = DSHUtil.invoke(DSHRemotes.TileProjectRemotes.LaunchMissile, silos, target, "missile")
+		if ok then DSHUtil.markAction() end
 	end
 end
 
@@ -5053,12 +5054,12 @@ end
 -- ============================================================================
 local function capitalTileOf(countryObj)
 	if not countryObj then return nil end
-	local cities = getChild(countryObj, "Cities")
+	local cities = DSHUtil.getChild(countryObj, "Cities")
 	local map = Workspace:FindFirstChild("Map")
 	if not cities or not map then return nil end
 	for _, city in ipairs(cities:GetChildren()) do
-		if getAttr(city, "isCapital") == true then
-			local tn = getAttr(city, "tileName")
+		if DSHUtil.getAttr(city, "isCapital") == true then
+			local tn = DSHUtil.getAttr(city, "tileName")
 			if tn ~= nil then return map:FindFirstChild(tostring(tn)) end
 		end
 	end
@@ -5067,49 +5068,49 @@ end
 
 local function setupEventHandlers()
 	pcall(function()
-		DiplomacyRemotes.AllianceRequestResponse.OnClientEvent:Connect(function(instance)
+		DSHRemotes.DiplomacyRemotes.AllianceRequestResponse.OnClientEvent:Connect(function(instance)
 			if not instance then return end
 			local me = getMyCountry()
 			local requester = instance
 			pcall(function()
-				if requester:IsA("ObjectValue") then requester = requester.Value or countryByName[requester.Name] end
+				if requester:IsA("ObjectValue") then requester = requester.Value or DSHMap.countryByName[requester.Name] end
 			end)
 			if me and requester and allianceRequestAllowed(me, requester) then
 				local rname = requester.Name
-				if rname and lastCall.diplo.pendingAllianceRequests[rname] then lastCall.diplo.pendingAllianceRequests[rname].accepted = true end
-				fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
-				markAction()
+				if rname and DSHState.lastCall.diplo.pendingAllianceRequests[rname] then DSHState.lastCall.diplo.pendingAllianceRequests[rname].accepted = true end
+				DSHUtil.fire(DSHRemotes.DiplomacyRemotes.AllianceRequestResponse, requester, true)
+				DSHUtil.markAction()
 			end
 		end)
 	end)
 	pcall(function()
-		DiplomacyRemotes.ShouldPuppet.OnClientEvent:Connect(function(countryObj)
+		DSHRemotes.DiplomacyRemotes.ShouldPuppet.OnClientEvent:Connect(function(countryObj)
 			if not countryObj then return end
 			local me = getMyCountry()
 			local accept = false
 			if me and countryObj ~= me then
-				local myColor = getAttr(me, "color")
+				local myColor = DSHUtil.getAttr(me, "color")
 				local myHex = typeof(myColor) == "Color3" and myColor:ToHex() or nil
 				local myCap = capitalTileOf(me)
-				local capSafe = myCap ~= nil and myHex ~= nil and tileColorHex(myCap) == myHex
+				local capSafe = myCap ~= nil and myHex ~= nil and DSHMap.tileColorHex(myCap) == myHex
 				local theirCap = capitalTileOf(countryObj)
-				local theirColor = getAttr(countryObj, "color")
+				local theirColor = DSHUtil.getAttr(countryObj, "color")
 				local theirHex = typeof(theirColor) == "Color3" and theirColor:ToHex() or nil
 				-- Only puppet a country whose capital we actually hold. If our own
 				-- capital fell, the same prompt asks us to submit to the victor —
 				-- accepting that hands the whole country over.
-				local holdTheirs = theirCap ~= nil and myHex ~= nil and theirHex ~= myHex and tileColorHex(theirCap) == myHex
+				local holdTheirs = theirCap ~= nil and myHex ~= nil and theirHex ~= myHex and DSHMap.tileColorHex(theirCap) == myHex
 				accept = capSafe and holdTheirs
 			end
-			fire(DiplomacyRemotes.ShouldPuppet, countryObj, accept)
-			if accept then markAction() end
+			DSHUtil.fire(DSHRemotes.DiplomacyRemotes.ShouldPuppet, countryObj, accept)
+			if accept then DSHUtil.markAction() end
 		end)
 	end)
 	pcall(function()
-		DiplomacyRemotes.TreatyResponse.OnClientEvent:Connect(function(treaty)
+		DSHRemotes.DiplomacyRemotes.TreatyResponse.OnClientEvent:Connect(function(treaty)
 			if not treaty then return end
 			local accept = false
-			local ok, data = pcall(function() return jdec(treaty:GetAttribute("data"), {}) end)
+			local ok, data = pcall(function() return DSHUtil.jdec(treaty:GetAttribute("data"), {}) end)
 			if ok and type(data) == "table" then
 				local treatyType = data.treatyType
 				if treatyType == "Aid" then accept = true
@@ -5133,41 +5134,41 @@ local function setupEventHandlers()
 							end
 							if not sender and treaty then
 								for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
-									local v = getAttr(treaty, key)
+									local v = DSHUtil.getAttr(treaty, key)
 									if type(v) == "string" and v ~= "" then sender = v; break end
 								end
-								if not sender and countryByName[treaty.Name] then sender = treaty.Name end
+								if not sender and DSHMap.countryByName[treaty.Name] then sender = treaty.Name end
 							end
 							if sender and isUserStartedWar(sender) then accept = false end
 						end
 					end
 				end
 			end
-			fire(DiplomacyRemotes.TreatyResponse, treaty, accept)
-			markAction()
+			DSHUtil.fire(DSHRemotes.DiplomacyRemotes.TreatyResponse, treaty, accept)
+			DSHUtil.markAction()
 		end)
 	end)
 	pcall(function()
-		DiplomacyRemotes.AllianceCallToWar.OnClientEvent:Connect(function(ally, target)
-			if target and target.Parent == Countries and getAttr(target, "isDead") ~= true then
-				local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
-				if ok then lastCall.diplo.botDeclaredAt[target.Name] = os.clock(); lastCall.diplo.userStartedWars[target.Name] = nil end
-				markAction()
+		DSHRemotes.DiplomacyRemotes.AllianceCallToWar.OnClientEvent:Connect(function(ally, target)
+			if target and target.Parent == Countries and DSHUtil.getAttr(target, "isDead") ~= true then
+				local ok = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryDeclareWar, target)
+				if ok then DSHState.lastCall.diplo.botDeclaredAt[target.Name] = os.clock(); DSHState.lastCall.diplo.userStartedWars[target.Name] = nil end
+				DSHUtil.markAction()
 			end
 		end)
 	end)
 	pcall(function()
 		task.spawn(function()
 			task.wait(3)
-			if Config.AutoDaily and DailyRewardRemotes and DailyRewardRemotes:FindFirstChild("Claim") then
-				invoke(DailyRewardRemotes.Claim)
+			if Config.AutoDaily and DSHRemotes.DailyRewardRemotes and DSHRemotes.DailyRewardRemotes:FindFirstChild("Claim") then
+				DSHUtil.invoke(DSHRemotes.DailyRewardRemotes.Claim)
 			end
 		end)
 	end)
 end
 
 -- Lucide icons (https://lucide.dev) — ISC License, free for commercial use
-local ICON_DATA = {
+ DSHGui.ICON_DATA = {
 	["factory"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAkElEQVR4AWP4TyIkUwP7/wn/v/wHgS9AFjthDRPAimFgAmENINNNwSxTsC0ENYAATAiZTVsNIv8XA1m96GxcGmL/v4EGASobh4bdOEicGv4DzYzFwsaqoRfIXgx0NTobpwZccMA0nPp/BitNPQ208gMieeOC8GQP4aJmIFwAnLEgGhBZFBeAZ11CLseAJGsAAL3W3ReeR/B1AAAAAElFTkSuQmCC",
 	["handshake"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABaElEQVR4AWP4TyIkU8MpIESVCPu/9f+X////v/y/7L81shoQkwUogR/s/r8TTLNANKhjUfLyf+Z/caCcyv/G/5/houoQDQ5A5gGoU4T+XwTyLv4XQ3Ke+P/Q/z7/zwPFHSAavIDMHWApQahyISze3QGU8YJoKAQyJ4EFtyMpVwCap4CkYRJQrhCioQHIbADSPED6538RsE1boK7eAmRDNEBVIemFahADagE57Mv//eCAhdkIdQeS66BO+gmEMG+LIfkJ6lOQsgMQ/wOhAFjLfyAJcwgs1IRgYQkSvAMJYSjkAULk0IFpsQCSdyAa/gKZyOEOg6f+nwM7BqIFBP5CNJzDEfYIcRGwv/6DUhOqO1E1wMRFgPaDNICdiu41dMdchofbduTkja4F4ZhiqOu3A0MQLQMha4G4+TJQ+TUgXY4cbvjcDAHnUYMZmzdhbs7+Px2IUWMFI08LwuMa6mZ0iE0QPa4JasALAdGu/HwG0nBoAAAAAElFTkSuQmCC",
 	["flag"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAtklEQVR4AWP4TyJEMCX+d/y/8P/f////r/+f/d+BkIbg/5+ASpHBtf9Z/2WAMuL/C/6/AsJgVA2vgEo2Ac1l+c/03+h/0/+naNr/A1WgaAABZKuZ/of9Xwu29fP/bf99EfK4NKDDUQ3009AGTEsgcP3/nP+uxGhABQ/+NwATCRMwsTgAEw3WpLHxvyM0LTUAlaOCT+iJD9MPrkCHXQeK/gM6tAOY+KHixHoaDoeThlNASJIGoiEAX+G7T/PxGZsAAAAASUVORK5CYII=",
@@ -5194,26 +5195,26 @@ local ICON_DATA = {
 -- Icons — Lucide (https://lucide.dev), ISC License (free for any use)
 -- 24x24 white PNGs embedded as base64 and materialized via getcustomasset.
 -- ============================================================================
-ICON_DATA.fallback = {
+DSHGui.ICON_DATA.fallback = {
 	zap = "A", ["sliders-horizontal"] = "G", factory = "E", swords = "M", handshake = "D",
 	["settings-2"] = "C", info = "i", flag = "C", ["circle-dollar-sign"] = "$", crown = "P",
 	shield = "D", users = "U", save = "S", ["folder-open"] = "L", ["rotate-ccw"] = "R",
 	scale = "C", flame = "F", coins = "M", minus = "–", x = "×",
 }
 
-ICON_DATA.assetCache = {}
+DSHGui.ICON_DATA.assetCache = {}
 
-ICON_DATA.b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-ICON_DATA.b64Lookup = {}
-for i = 1, #ICON_DATA.b64Alphabet do ICON_DATA.b64Lookup[ICON_DATA.b64Alphabet:sub(i, i)] = i - 1 end
+DSHGui.ICON_DATA.b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+DSHGui.ICON_DATA.b64Lookup = {}
+for i = 1, #DSHGui.ICON_DATA.b64Alphabet do DSHGui.ICON_DATA.b64Lookup[DSHGui.ICON_DATA.b64Alphabet:sub(i, i)] = i - 1 end
 
-local function decodeBase64(b64)
+ function DSHGui.decodeBase64(b64)
 	local out = {}
 	local acc, bits = 0, 0
 	for i = 1, #b64 do
 		local ch = b64:sub(i, i)
 		if ch == "=" then break end
-		local v = ICON_DATA.b64Lookup[ch]
+		local v = DSHGui.ICON_DATA.b64Lookup[ch]
 		if v then
 			acc = acc * 64 + v
 			bits += 6
@@ -5228,16 +5229,16 @@ local function decodeBase64(b64)
 	return table.concat(out)
 end
 
-local function getIconAsset(name)
-	if ICON_DATA.assetCache[name] ~= nil then return ICON_DATA.assetCache[name] end
+ function DSHGui.getIconAsset(name)
+	if DSHGui.ICON_DATA.assetCache[name] ~= nil then return DSHGui.ICON_DATA.assetCache[name] end
 	local url = ""
-	local b64 = ICON_DATA[name]
+	local b64 = DSHGui.ICON_DATA[name]
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
 	local touchOnly = DeepSeekTouchOnly()
 	if b64 and assetFn and type(writefile) == "function" and not touchOnly then
 		local data = nil
 		local function payload()
-			if not data then data = decodeBase64(b64) end
+			if not data then data = DSHGui.decodeBase64(b64) end
 			return data
 		end
 		for _, path in ipairs({ "DeepSeekHubAssets/" .. name .. ".png", "DeepSeekHub_" .. name .. ".png" }) do
@@ -5257,18 +5258,18 @@ local function getIconAsset(name)
 			if ok and type(res) == "string" and res ~= "" then url = res; break end
 		end
 	end
-	ICON_DATA.assetCache[name] = url
+	DSHGui.ICON_DATA.assetCache[name] = url
 	return url
 end
 
-local function makeIcon(parent, name, size, color, zIndex)
+ function DSHGui.makeIcon(parent, name, size, color, zIndex)
 	local holder = Instance.new("Frame")
 	holder.Name = "Icon_" .. name
 	holder.Size = UDim2.new(0, size, 0, size)
 	holder.BackgroundTransparency = 1
 	holder.ZIndex = zIndex or 2
 	holder.Parent = parent
-	local url = getIconAsset(name)
+	local url = DSHGui.getIconAsset(name)
 	if url ~= "" then
 		local img = Instance.new("ImageLabel")
 		img.Name = "Image"
@@ -5282,7 +5283,7 @@ local function makeIcon(parent, name, size, color, zIndex)
 	else
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = "Fallback"
-		lbl.Text = ICON_DATA.fallback[name] or "•"
+		lbl.Text = DSHGui.ICON_DATA.fallback[name] or "•"
 		lbl.TextColor3 = color
 		lbl.Font = Enum.Font.GothamBold
 		lbl.TextSize = math.max(9, math.floor(size * 0.8))
@@ -5294,7 +5295,7 @@ local function makeIcon(parent, name, size, color, zIndex)
 	return holder
 end
 
-local function setIconColor(holder, color)
+ function DSHGui.setIconColor(holder, color)
 	if not holder then return end
 	local img = holder:FindFirstChild("Image")
 	if img and img:IsA("ImageLabel") then
@@ -5308,7 +5309,7 @@ end
 -- ============================================================================
 -- GUI — DeepSeek Hub v4 (English UI, Lucide icons, responsive)
 -- ============================================================================
-local Theme = {
+ DSHGui.Theme = {
 	bg         = Color3.fromRGB(11, 14, 21),
 	sidebar    = Color3.fromRGB(14, 18, 28),
 	card       = Color3.fromRGB(18, 24, 38),
@@ -5328,26 +5329,26 @@ local Theme = {
 	knob       = Color3.fromRGB(248, 250, 255),
 }
 
-local function pickFont(name, fallback)
+ function DSHGui.pickFont(name, fallback)
 	local ok, font = pcall(function() return Enum.Font[name] end)
 	if ok and font then return font end
 	return fallback
 end
-local FONTS = {
-	bold = pickFont("BuilderSansBold", Enum.Font.GothamBold),
-	semi = pickFont("BuilderSansSemiBold", Enum.Font.GothamBold),
-	med  = pickFont("BuilderSansMedium", Enum.Font.GothamBold),
-	reg  = pickFont("BuilderSans", Enum.Font.Gotham),
+ DSHGui.FONTS = {
+	bold = DSHGui.pickFont("BuilderSansBold", Enum.Font.GothamBold),
+	semi = DSHGui.pickFont("BuilderSansSemiBold", Enum.Font.GothamBold),
+	med  = DSHGui.pickFont("BuilderSansMedium", Enum.Font.GothamBold),
+	reg  = DSHGui.pickFont("BuilderSans", Enum.Font.Gotham),
 }
 
-local function makeCorner(parent, radius)
+ function DSHGui.makeCorner(parent, radius)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, radius)
 	c.Parent = parent
 	return c
 end
 
-local function makeStroke(parent, color, thickness, transparency)
+ function DSHGui.makeStroke(parent, color, thickness, transparency)
 	local s = Instance.new("UIStroke")
 	s.Color = color
 	s.Thickness = thickness or 1
@@ -5357,7 +5358,7 @@ local function makeStroke(parent, color, thickness, transparency)
 	return s
 end
 
-local function makeGradient(parent, c1, c2, rotation)
+ function DSHGui.makeGradient(parent, c1, c2, rotation)
 	local g = Instance.new("UIGradient")
 	g.Color = ColorSequence.new(c1, c2)
 	g.Rotation = rotation or 0
@@ -5365,7 +5366,7 @@ local function makeGradient(parent, c1, c2, rotation)
 	return g
 end
 
-local function pctText(v)
+ function DSHGui.pctText(v)
 	return math.floor(v + 0.5) .. "%"
 end
 
@@ -5374,9 +5375,9 @@ local function buildGUI()
 	if not playerGui then return end
 	local old = playerGui:FindFirstChild("DeepSeekHub")
 	if old then old:Destroy() end
-	guiRefs = {}
-	table.clear(controlRegistry)
-	table.clear(presetCardRefreshers)
+	DSHState.guiRefs = {}
+	table.clear(DSHState.controlRegistry)
+	table.clear(DSHState.presetCardRefreshers)
 
 	local viewport = DeepSeekViewportSize()
 	local touchOnly = DeepSeekTouchOnly()
@@ -5412,8 +5413,8 @@ local function buildGUI()
 	host.Parent = screenGui
 
 	for i, spec in ipairs({
-		{ grow = 18, transp = 0.94, color = Theme.accent },
-		{ grow = 8, transp = 0.92, color = Theme.accent2 },
+		{ grow = 18, transp = 0.94, color = DSHGui.Theme.accent },
+		{ grow = 8, transp = 0.92, color = DSHGui.Theme.accent2 },
 	}) do
 		local g = Instance.new("Frame")
 		g.Name = "Glow" .. i
@@ -5424,7 +5425,7 @@ local function buildGUI()
 		g.BorderSizePixel = 0
 		g.ZIndex = i
 		g.Parent = host
-		makeCorner(g, 16 + spec.grow / 2)
+		DSHGui.makeCorner(g, 16 + spec.grow / 2)
 	end
 
 	local main = Instance.new("Frame")
@@ -5435,9 +5436,9 @@ local function buildGUI()
 	main.ClipsDescendants = true
 	main.ZIndex = 5
 	main.Parent = host
-	makeCorner(main, 16)
-	makeGradient(main, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
-	makeStroke(main, Theme.border, 1, 0.1)
+	DSHGui.makeCorner(main, 16)
+	DSHGui.makeGradient(main, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
+	DSHGui.makeStroke(main, DSHGui.Theme.border, 1, 0.1)
 
 	-- ========================================================================
 	-- Sidebar
@@ -5445,7 +5446,7 @@ local function buildGUI()
 	local sidebar = Instance.new("Frame")
 	sidebar.Name = "Sidebar"
 	sidebar.Size = UDim2.new(0, railW, 1, 0)
-	sidebar.BackgroundColor3 = Theme.sidebar
+	sidebar.BackgroundColor3 = DSHGui.Theme.sidebar
 	sidebar.BackgroundTransparency = 0.2
 	sidebar.BorderSizePixel = 0
 	sidebar.ZIndex = 7
@@ -5455,7 +5456,7 @@ local function buildGUI()
 	local sideLine = Instance.new("Frame")
 	sideLine.Size = UDim2.new(0, 1, 1, 0)
 	sideLine.Position = UDim2.new(1, -1, 0, 0)
-	sideLine.BackgroundColor3 = Theme.borderSoft
+	sideLine.BackgroundColor3 = DSHGui.Theme.borderSoft
 	sideLine.BorderSizePixel = 0
 	sideLine.ZIndex = 8
 	sideLine.Parent = sidebar
@@ -5474,8 +5475,8 @@ local function buildGUI()
 	logo.BorderSizePixel = 0
 	logo.ZIndex = 9
 	logo.Parent = brand
-	makeCorner(logo, 9)
-	makeGradient(logo, Theme.accent, Theme.violet, 45)
+	DSHGui.makeCorner(logo, 9)
+	DSHGui.makeGradient(logo, DSHGui.Theme.accent, DSHGui.Theme.violet, 45)
 
 	local logoText = Instance.new("TextLabel")
 	logoText.Text = "DS"
@@ -5489,8 +5490,8 @@ local function buildGUI()
 
 	local brandTitle = Instance.new("TextLabel")
 	brandTitle.Text = "DeepSeek Hub"
-	brandTitle.TextColor3 = Theme.text
-	brandTitle.Font = FONTS.bold
+	brandTitle.TextColor3 = DSHGui.Theme.text
+	brandTitle.Font = DSHGui.FONTS.bold
 	brandTitle.TextSize = 14
 	brandTitle.TextXAlignment = Enum.TextXAlignment.Left
 	brandTitle.BackgroundTransparency = 1
@@ -5502,8 +5503,8 @@ local function buildGUI()
 
 	local brandSub = Instance.new("TextLabel")
 	brandSub.Text = "AutoGame  ·  V1"
-	brandSub.TextColor3 = Theme.muted
-	brandSub.Font = FONTS.reg
+	brandSub.TextColor3 = DSHGui.Theme.muted
+	brandSub.Font = DSHGui.FONTS.reg
 	brandSub.TextSize = 10
 	brandSub.TextXAlignment = Enum.TextXAlignment.Left
 	brandSub.BackgroundTransparency = 1
@@ -5542,28 +5543,28 @@ local function buildGUI()
 	statusCard.Name = "Status"
 	statusCard.Size = UDim2.new(1, -16, 0, 74)
 	statusCard.Position = UDim2.new(0, 8, 1, -82)
-	statusCard.BackgroundColor3 = Theme.card
+	statusCard.BackgroundColor3 = DSHGui.Theme.card
 	statusCard.BackgroundTransparency = 0.15
 	statusCard.BorderSizePixel = 0
 	statusCard.Visible = not compact
 	statusCard.ZIndex = 9
 	statusCard.Parent = sidebar
-	makeCorner(statusCard, 12)
-	makeStroke(statusCard, Theme.borderSoft, 1, 0.25)
+	DSHGui.makeCorner(statusCard, 12)
+	DSHGui.makeStroke(statusCard, DSHGui.Theme.borderSoft, 1, 0.25)
 
 	local statusDot = Instance.new("Frame")
 	statusDot.Size = UDim2.new(0, 7, 0, 7)
 	statusDot.Position = UDim2.new(0, 12, 0, 14)
-	statusDot.BackgroundColor3 = Theme.success
+	statusDot.BackgroundColor3 = DSHGui.Theme.success
 	statusDot.BorderSizePixel = 0
 	statusDot.ZIndex = 10
 	statusDot.Parent = statusCard
-	makeCorner(statusDot, 4)
+	DSHGui.makeCorner(statusDot, 4)
 
 	local phaseLbl = Instance.new("TextLabel")
 	phaseLbl.Text = "Starting…"
-	phaseLbl.TextColor3 = Theme.text
-	phaseLbl.Font = FONTS.semi
+	phaseLbl.TextColor3 = DSHGui.Theme.text
+	phaseLbl.Font = DSHGui.FONTS.semi
 	phaseLbl.TextSize = 12
 	phaseLbl.TextXAlignment = Enum.TextXAlignment.Left
 	phaseLbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5572,21 +5573,21 @@ local function buildGUI()
 	phaseLbl.Size = UDim2.new(1, -36, 0, 16)
 	phaseLbl.ZIndex = 10
 	phaseLbl.Parent = statusCard
-	guiRefs.phase = phaseLbl
+	DSHState.guiRefs.phase = phaseLbl
 
-	statusLabel = Instance.new("TextLabel")
-	statusLabel.Text = "—"
-	statusLabel.TextColor3 = Theme.subtext
-	statusLabel.Font = FONTS.reg
-	statusLabel.TextSize = 10
-	statusLabel.TextWrapped = true
-	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-	statusLabel.TextYAlignment = Enum.TextYAlignment.Top
-	statusLabel.BackgroundTransparency = 1
-	statusLabel.Position = UDim2.new(0, 12, 0, 29)
-	statusLabel.Size = UDim2.new(1, -22, 0, 38)
-	statusLabel.ZIndex = 10
-	statusLabel.Parent = statusCard
+	DSHState.statusLabel = Instance.new("TextLabel")
+	DSHState.statusLabel.Text = "—"
+	DSHState.statusLabel.TextColor3 = DSHGui.Theme.subtext
+	DSHState.statusLabel.Font = DSHGui.FONTS.reg
+	DSHState.statusLabel.TextSize = 10
+	DSHState.statusLabel.TextWrapped = true
+	DSHState.statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	DSHState.statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+	DSHState.statusLabel.BackgroundTransparency = 1
+	DSHState.statusLabel.Position = UDim2.new(0, 12, 0, 29)
+	DSHState.statusLabel.Size = UDim2.new(1, -22, 0, 38)
+	DSHState.statusLabel.ZIndex = 10
+	DSHState.statusLabel.Parent = statusCard
 
 	-- ========================================================================
 	-- Main column
@@ -5609,8 +5610,8 @@ local function buildGUI()
 	local titleX = compact and 68 or 48
 	local pageTitle = Instance.new("TextLabel")
 	pageTitle.Text = "Automation"
-	pageTitle.TextColor3 = Theme.text
-	pageTitle.Font = FONTS.bold
+	pageTitle.TextColor3 = DSHGui.Theme.text
+	pageTitle.Font = DSHGui.FONTS.bold
 	pageTitle.TextSize = compact and 15 or 18
 	pageTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pageTitle.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5622,8 +5623,8 @@ local function buildGUI()
 
 	local pageDesc = Instance.new("TextLabel")
 	pageDesc.Text = "Presets and modules"
-	pageDesc.TextColor3 = Theme.subtext
-	pageDesc.Font = FONTS.reg
+	pageDesc.TextColor3 = DSHGui.Theme.subtext
+	pageDesc.Font = DSHGui.FONTS.reg
 	pageDesc.TextSize = compact and 10 or 11
 	pageDesc.TextXAlignment = Enum.TextXAlignment.Left
 	pageDesc.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5637,15 +5638,15 @@ local function buildGUI()
 	dragHandle.Name = "DragHandle"
 	dragHandle.Size = UDim2.new(0, compact and 26 or 24, 0, 32)
 	dragHandle.Position = UDim2.new(0, compact and 8 or 14, 0, compact and 6 or 10)
-	dragHandle.BackgroundColor3 = Theme.card
+	dragHandle.BackgroundColor3 = DSHGui.Theme.card
 	dragHandle.BackgroundTransparency = 0.45
 	dragHandle.ZIndex = 9
 	dragHandle.Parent = header
-	makeCorner(dragHandle, 8)
+	DSHGui.makeCorner(dragHandle, 8)
 	local grip = Instance.new("TextLabel")
 	grip.Text = "\u{2261}"
-	grip.TextColor3 = Theme.subtext
-	grip.Font = FONTS.bold
+	grip.TextColor3 = DSHGui.Theme.subtext
+	grip.Font = DSHGui.FONTS.bold
 	grip.TextSize = compact and 16 or 15
 	grip.BackgroundTransparency = 1
 	grip.Size = UDim2.new(1, 0, 1, 0)
@@ -5660,8 +5661,8 @@ local function buildGUI()
 		logoMini.BorderSizePixel = 0
 		logoMini.ZIndex = 9
 		logoMini.Parent = header
-		makeCorner(logoMini, 7)
-		makeGradient(logoMini, Theme.accent, Theme.violet, 45)
+		DSHGui.makeCorner(logoMini, 7)
+		DSHGui.makeGradient(logoMini, DSHGui.Theme.accent, DSHGui.Theme.violet, 45)
 		local logoMiniText = Instance.new("TextLabel")
 		logoMiniText.Text = "DS"
 		logoMiniText.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -5678,28 +5679,28 @@ local function buildGUI()
 		local b = Instance.new("TextButton")
 		b.Text = ""
 		b.AutoButtonColor = false
-		b.BackgroundColor3 = Theme.card
+		b.BackgroundColor3 = DSHGui.Theme.card
 		b.BackgroundTransparency = 0.35
 		b.Size = UDim2.new(0, btnSize, 0, btnSize)
 		b.Position = UDim2.new(1, posX, 0, compact and 5 or 13)
 		b.ZIndex = 9
 		b.Parent = header
-		makeCorner(b, 9)
-		local icon = makeIcon(b, iconName, compact and 14 or 16, Theme.subtext, 10)
+		DSHGui.makeCorner(b, 9)
+		local icon = DSHGui.makeIcon(b, iconName, compact and 14 or 16, DSHGui.Theme.subtext, 10)
 		icon.Position = UDim2.new(0.5, -(compact and 7 or 8), 0.5, -(compact and 7 or 8))
 		b.MouseEnter:Connect(function()
 			b.BackgroundColor3 = hoverColor
 			b.BackgroundTransparency = 0.15
-			setIconColor(icon, Theme.text)
+			DSHGui.setIconColor(icon, DSHGui.Theme.text)
 		end)
 		b.MouseLeave:Connect(function()
-			b.BackgroundColor3 = Theme.card
+			b.BackgroundColor3 = DSHGui.Theme.card
 			b.BackgroundTransparency = 0.35
-			setIconColor(icon, Theme.subtext)
+			DSHGui.setIconColor(icon, DSHGui.Theme.subtext)
 		end)
 		return b
 	end
-	local minBtn = windowBtn("minus", Theme.cardHover, compact and -82 or -72)
+	local minBtn = windowBtn("minus", DSHGui.Theme.cardHover, compact and -82 or -72)
 	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), compact and -44 or -38)
 
 	-- Live stats strip
@@ -5726,11 +5727,11 @@ local function buildGUI()
 	statsPad.Parent = statsBar
 
 	local statDefs = {
-		{ key = "country",   label = "COUNTRY",   icon = "flag",               color = Theme.accent,   compactHidden = true },
-		{ key = "money",     label = "MONEY",     icon = "circle-dollar-sign", color = Theme.success },
-		{ key = "pp",        label = "POL. POWER", icon = "crown",              color = Theme.violet,   compactHidden = true },
+		{ key = "country",   label = "COUNTRY",   icon = "flag",               color = DSHGui.Theme.accent,   compactHidden = true },
+		{ key = "money",     label = "MONEY",     icon = "circle-dollar-sign", color = DSHGui.Theme.success },
+		{ key = "pp",        label = "POL. POWER", icon = "crown",              color = DSHGui.Theme.violet,   compactHidden = true },
 		{ key = "divisions", label = "DIVISIONS", icon = "shield",             color = Color3.fromRGB(251, 146, 60) },
-		{ key = "manpower",  label = "MANPOWER",  icon = "users",              color = Theme.accent2 },
+		{ key = "manpower",  label = "MANPOWER",  icon = "users",              color = DSHGui.Theme.accent2 },
 	}
 	local visibleStats = 0
 	for _, def in ipairs(statDefs) do
@@ -5744,21 +5745,21 @@ local function buildGUI()
 			tile.Name = "Stat_" .. def.key
 			tile.Size = UDim2.new(1 / visibleStats, -(rowPad * 2 + 8 * (visibleStats - 1)) / visibleStats, 1, 0)
 			tile.LayoutOrder = statOrder
-			tile.BackgroundColor3 = Theme.card
+			tile.BackgroundColor3 = DSHGui.Theme.card
 			tile.BackgroundTransparency = 0.1
 			tile.BorderSizePixel = 0
 			tile.ZIndex = 9
 			tile.Parent = statsBar
-			makeCorner(tile, 12)
-			makeStroke(tile, Theme.borderSoft, 1, 0.25)
+			DSHGui.makeCorner(tile, 12)
+			DSHGui.makeStroke(tile, DSHGui.Theme.borderSoft, 1, 0.25)
 
-			local icon = makeIcon(tile, def.icon, compact and 12 or 15, def.color, 10)
+			local icon = DSHGui.makeIcon(tile, def.icon, compact and 12 or 15, def.color, 10)
 			icon.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 7 or 11)
 
 			local l = Instance.new("TextLabel")
 			l.Text = def.label
-			l.TextColor3 = Theme.muted
-			l.Font = FONTS.semi
+			l.TextColor3 = DSHGui.Theme.muted
+			l.Font = DSHGui.FONTS.semi
 			l.TextSize = compact and 8 or 9
 			l.TextXAlignment = Enum.TextXAlignment.Left
 			l.BackgroundTransparency = 1
@@ -5769,8 +5770,8 @@ local function buildGUI()
 
 			local v = Instance.new("TextLabel")
 			v.Text = "—"
-			v.TextColor3 = Theme.text
-			v.Font = FONTS.bold
+			v.TextColor3 = DSHGui.Theme.text
+			v.Font = DSHGui.FONTS.bold
 			v.TextSize = compact and 14 or 17
 			v.TextXAlignment = Enum.TextXAlignment.Left
 			v.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5779,7 +5780,7 @@ local function buildGUI()
 			v.Size = UDim2.new(1, compact and -14 or -20, 0, compact and 18 or 22)
 			v.ZIndex = 10
 			v.Parent = tile
-			guiRefs[def.key] = v
+			DSHState.guiRefs[def.key] = v
 		end
 	end
 
@@ -5840,7 +5841,7 @@ local function buildGUI()
 		sf.BackgroundTransparency = 1
 		sf.BorderSizePixel = 0
 		sf.ScrollBarThickness = 4
-		sf.ScrollBarImageColor3 = Theme.accent
+		sf.ScrollBarImageColor3 = DSHGui.Theme.accent
 		sf.ScrollBarImageTransparency = 0.3
 		sf.CanvasSize = UDim2.new(0, 0, 0, 0)
 		sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -5880,32 +5881,32 @@ local function buildGUI()
 		local btn = Instance.new("TextButton")
 		btn.Name = tab.name
 		btn.Size = compact and UDim2.new(0, 86, 0, 32) or UDim2.new(1, 0, 0, 40)
-		btn.BackgroundColor3 = Theme.cardHover
+		btn.BackgroundColor3 = DSHGui.Theme.cardHover
 		btn.BackgroundTransparency = 1
 		btn.AutoButtonColor = false
 		btn.Text = ""
 		btn.LayoutOrder = i
 		btn.ZIndex = 9
 		btn.Parent = tabBtnParent
-		makeCorner(btn, 10)
+		DSHGui.makeCorner(btn, 10)
 
 		local bar = Instance.new("Frame")
 		bar.Size = UDim2.new(0, 3, 0, 18)
 		bar.Position = compact and UDim2.new(0.5, -1.5, 1, -3) or UDim2.new(0, -1, 0.5, -9)
-		bar.BackgroundColor3 = Theme.accent
+		bar.BackgroundColor3 = DSHGui.Theme.accent
 		bar.BorderSizePixel = 0
 		bar.Visible = false
 		bar.ZIndex = 11
 		bar.Parent = btn
-		makeCorner(bar, 2)
+		DSHGui.makeCorner(bar, 2)
 
-		local icon = makeIcon(btn, tab.icon, compact and 14 or 18, Theme.subtext, 10)
+		local icon = DSHGui.makeIcon(btn, tab.icon, compact and 14 or 18, DSHGui.Theme.subtext, 10)
 		icon.Position = compact and UDim2.new(0, 8, 0.5, -7) or UDim2.new(0, 11, 0.5, -9)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = compact and tab.name or tab.label
-		lbl.TextColor3 = Theme.subtext
-		lbl.Font = FONTS.med
+		lbl.TextColor3 = DSHGui.Theme.subtext
+		lbl.Font = DSHGui.FONTS.med
 		lbl.TextSize = compact and 10 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5922,19 +5923,19 @@ local function buildGUI()
 			isActive = state == true
 			bar.Visible = isActive
 			if isActive then
-				btn.BackgroundColor3 = Theme.navActive
+				btn.BackgroundColor3 = DSHGui.Theme.navActive
 				btn.BackgroundTransparency = 0
-				lbl.TextColor3 = Theme.text
-				setIconColor(icon, Theme.accent2)
+				lbl.TextColor3 = DSHGui.Theme.text
+				DSHGui.setIconColor(icon, DSHGui.Theme.accent2)
 			elseif hovered then
-				btn.BackgroundColor3 = Theme.cardHover
+				btn.BackgroundColor3 = DSHGui.Theme.cardHover
 				btn.BackgroundTransparency = 0.4
-				lbl.TextColor3 = Theme.text
-				setIconColor(icon, Theme.subtext)
+				lbl.TextColor3 = DSHGui.Theme.text
+				DSHGui.setIconColor(icon, DSHGui.Theme.subtext)
 			else
 				btn.BackgroundTransparency = 1
-				lbl.TextColor3 = Theme.subtext
-				setIconColor(icon, Theme.subtext)
+				lbl.TextColor3 = DSHGui.Theme.subtext
+				DSHGui.setIconColor(icon, DSHGui.Theme.subtext)
 			end
 		end
 		refresh(false)
@@ -5956,8 +5957,8 @@ local function buildGUI()
 		frame.Parent = parent
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = string.upper(titleText)
-		lbl.TextColor3 = Theme.muted
-		lbl.Font = FONTS.semi
+		lbl.TextColor3 = DSHGui.Theme.muted
+		lbl.Font = DSHGui.FONTS.semi
 		lbl.TextSize = compact and 9 or 10
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.BackgroundTransparency = 1
@@ -5968,7 +5969,7 @@ local function buildGUI()
 		local line = Instance.new("Frame")
 		line.Size = UDim2.new(1, 0, 0, 1)
 		line.Position = UDim2.new(0, 0, 1, -1)
-		line.BackgroundColor3 = Theme.borderSoft
+		line.BackgroundColor3 = DSHGui.Theme.borderSoft
 		line.BorderSizePixel = 0
 		line.ZIndex = 10
 		line.Parent = frame
@@ -5980,18 +5981,18 @@ local function buildGUI()
 		row.Text = ""
 		row.AutoButtonColor = false
 		row.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
-		row.BackgroundColor3 = Theme.card
+		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, compact and 8 or 10)
-		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+		DSHGui.makeCorner(row, compact and 8 or 10)
+		local st = DSHGui.makeStroke(row, DSHGui.Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
-		lbl.TextColor3 = Theme.text
-		lbl.Font = FONTS.med
+		lbl.TextColor3 = DSHGui.Theme.text
+		lbl.Font = DSHGui.FONTS.med
 		lbl.TextSize = compact and 11 or 12
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6006,24 +6007,24 @@ local function buildGUI()
 		local sw = Instance.new("Frame")
 		sw.Size = UDim2.new(0, swW, 0, swH)
 		sw.Position = UDim2.new(1, -(swW + 10), 0.5, -swH / 2)
-		sw.BackgroundColor3 = Theme.track
+		sw.BackgroundColor3 = DSHGui.Theme.track
 		sw.BorderSizePixel = 0
 		sw.ZIndex = 11
 		sw.Parent = row
-		makeCorner(sw, swH / 2)
+		DSHGui.makeCorner(sw, swH / 2)
 
 		local knob = Instance.new("Frame")
 		knob.Size = UDim2.new(0, knobSize, 0, knobSize)
 		knob.Position = UDim2.new(0, 3, 0.5, -knobSize / 2)
-		knob.BackgroundColor3 = Theme.knob
+		knob.BackgroundColor3 = DSHGui.Theme.knob
 		knob.BorderSizePixel = 0
 		knob.ZIndex = 12
 		knob.Parent = sw
-		makeCorner(knob, knobSize / 2)
+		DSHGui.makeCorner(knob, knobSize / 2)
 
 		local on = false
 		local function apply(animate)
-			sw.BackgroundColor3 = on and Theme.accent or Theme.track
+			sw.BackgroundColor3 = on and DSHGui.Theme.accent or DSHGui.Theme.track
 			local goal = on and UDim2.new(1, -(knobSize + 3), 0.5, -knobSize / 2) or UDim2.new(0, 3, 0.5, -knobSize / 2)
 			if animate then
 				TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = goal }):Play()
@@ -6044,33 +6045,33 @@ local function buildGUI()
 			saveConfig()
 		end)
 		row.MouseEnter:Connect(function()
-			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundColor3 = DSHGui.Theme.cardHover
 			row.BackgroundTransparency = 0.15
 			st.Transparency = 0.05
 		end)
 		row.MouseLeave:Connect(function()
-			row.BackgroundColor3 = Theme.card
+			row.BackgroundColor3 = DSHGui.Theme.card
 			row.BackgroundTransparency = 0.1
 			st.Transparency = 0.2
 		end)
-		controlRegistry[#controlRegistry + 1] = refresh
+		DSHState.controlRegistry[#DSHState.controlRegistry + 1] = refresh
 	end
 
 	local function makeSlider(parent, labelText, minV, maxV, step, getter, setter, order, fmt)
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, compact and 46 or 60)
-		row.BackgroundColor3 = Theme.card
+		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, compact and 8 or 10)
-		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+		DSHGui.makeCorner(row, compact and 8 or 10)
+		local st = DSHGui.makeStroke(row, DSHGui.Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
-		lbl.TextColor3 = Theme.text
-		lbl.Font = FONTS.med
+		lbl.TextColor3 = DSHGui.Theme.text
+		lbl.Font = DSHGui.FONTS.med
 		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6081,8 +6082,8 @@ local function buildGUI()
 		lbl.Parent = row
 
 		local val = Instance.new("TextLabel")
-		val.TextColor3 = Theme.accent2
-		val.Font = FONTS.semi
+		val.TextColor3 = DSHGui.Theme.accent2
+		val.Font = DSHGui.FONTS.semi
 		val.TextSize = compact and 11 or 12
 		val.TextXAlignment = Enum.TextXAlignment.Right
 		val.BackgroundTransparency = 1
@@ -6094,11 +6095,11 @@ local function buildGUI()
 		local track = Instance.new("Frame")
 		track.Size = UDim2.new(1, compact and -24 or -28, 0, 5)
 		track.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 31 or 40)
-		track.BackgroundColor3 = Theme.track
+		track.BackgroundColor3 = DSHGui.Theme.track
 		track.BorderSizePixel = 0
 		track.ZIndex = 11
 		track.Parent = row
-		makeCorner(track, 2.5)
+		DSHGui.makeCorner(track, 2.5)
 
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.new(0, 0, 1, 0)
@@ -6106,19 +6107,19 @@ local function buildGUI()
 		fill.BorderSizePixel = 0
 		fill.ZIndex = 12
 		fill.Parent = track
-		makeCorner(fill, 2.5)
-		makeGradient(fill, Theme.accent, Theme.violet, 0)
+		DSHGui.makeCorner(fill, 2.5)
+		DSHGui.makeGradient(fill, DSHGui.Theme.accent, DSHGui.Theme.violet, 0)
 
 		local knob = Instance.new("Frame")
 		knob.Size = UDim2.new(0, 14, 0, 14)
 		knob.AnchorPoint = Vector2.new(0.5, 0.5)
 		knob.Position = UDim2.new(0, 0, 0.5, 0)
-		knob.BackgroundColor3 = Theme.knob
+		knob.BackgroundColor3 = DSHGui.Theme.knob
 		knob.BorderSizePixel = 0
 		knob.ZIndex = 13
 		knob.Parent = track
-		makeCorner(knob, 7)
-		local knobStroke = makeStroke(knob, Theme.accent, 2, 0)
+		DSHGui.makeCorner(knob, 7)
+		local knobStroke = DSHGui.makeStroke(knob, DSHGui.Theme.accent, 2, 0)
 
 		local function refresh()
 			local v = getter()
@@ -6175,36 +6176,36 @@ local function buildGUI()
 			end
 		end)
 		row.MouseEnter:Connect(function()
-			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundColor3 = DSHGui.Theme.cardHover
 			row.BackgroundTransparency = 0.15
 			st.Transparency = 0.05
 			knobStroke.Transparency = 0
 		end)
 		row.MouseLeave:Connect(function()
-			row.BackgroundColor3 = Theme.card
+			row.BackgroundColor3 = DSHGui.Theme.card
 			row.BackgroundTransparency = 0.1
 			st.Transparency = 0.2
 		end)
-		controlRegistry[#controlRegistry + 1] = refresh
+		DSHState.controlRegistry[#DSHState.controlRegistry + 1] = refresh
 	end
 
 	local function makeSelector(parent, labelText, optionsGetter, getter, setter, order)
 		local row = Instance.new("TextButton")
 		row.Text = ""
 		row.Size = UDim2.new(1, 0, 0, compact and 50 or 60)
-		row.BackgroundColor3 = Theme.card
+		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.AutoButtonColor = false
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, compact and 8 or 10)
-		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+		DSHGui.makeCorner(row, compact and 8 or 10)
+		local st = DSHGui.makeStroke(row, DSHGui.Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
-		lbl.TextColor3 = Theme.text
-		lbl.Font = FONTS.med
+		lbl.TextColor3 = DSHGui.Theme.text
+		lbl.Font = DSHGui.FONTS.med
 		lbl.TextSize = 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6216,17 +6217,17 @@ local function buildGUI()
 		lbl.Parent = row
 
 		local box = Instance.new("Frame")
-		box.BackgroundColor3 = Theme.track
+		box.BackgroundColor3 = DSHGui.Theme.track
 		box.BorderSizePixel = 0
 		box.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 24 or 31)
 		box.Size = UDim2.new(1, compact and -24 or -28, 0, 22)
 		box.ZIndex = 11
 		box.Parent = row
-		makeCorner(box, 7)
+		DSHGui.makeCorner(box, 7)
 
 		local val = Instance.new("TextLabel")
-		val.TextColor3 = Theme.accent2
-		val.Font = FONTS.semi
+		val.TextColor3 = DSHGui.Theme.accent2
+		val.Font = DSHGui.FONTS.semi
 		val.TextSize = 13
 		val.TextXAlignment = Enum.TextXAlignment.Left
 		val.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6238,8 +6239,8 @@ local function buildGUI()
 
 		local chevron = Instance.new("TextLabel")
 		chevron.Text = "▾"
-		chevron.TextColor3 = Theme.subtext
-		chevron.Font = FONTS.bold
+		chevron.TextColor3 = DSHGui.Theme.subtext
+		chevron.Font = DSHGui.FONTS.bold
 		chevron.TextSize = 13
 		chevron.TextXAlignment = Enum.TextXAlignment.Center
 		chevron.BackgroundTransparency = 1
@@ -6294,15 +6295,15 @@ local function buildGUI()
 				card.BorderSizePixel = 0
 				card.ZIndex = 201
 				card.Parent = picker
-				makeCorner(card, 14)
-				makeStroke(card, Theme.border, 1, 0.1)
-				makeGradient(card, Color3.fromRGB(17, 22, 35), Color3.fromRGB(9, 12, 19), 115)
+				DSHGui.makeCorner(card, 14)
+				DSHGui.makeStroke(card, DSHGui.Theme.border, 1, 0.1)
+				DSHGui.makeGradient(card, Color3.fromRGB(17, 22, 35), Color3.fromRGB(9, 12, 19), 115)
 
 				local title = Instance.new("TextLabel")
 				title.Text = labelText
-				title.Font = FONTS.bold
+				title.Font = DSHGui.FONTS.bold
 				title.TextSize = 15
-				title.TextColor3 = Theme.text
+				title.TextColor3 = DSHGui.Theme.text
 				title.TextXAlignment = Enum.TextXAlignment.Left
 				title.BackgroundTransparency = 1
 				title.Position = UDim2.new(0, 16, 0, 12)
@@ -6312,35 +6313,35 @@ local function buildGUI()
 
 				local closeB = Instance.new("TextButton")
 				closeB.Text = "×"
-				closeB.Font = FONTS.bold
+				closeB.Font = DSHGui.FONTS.bold
 				closeB.TextSize = 18
-				closeB.TextColor3 = Theme.subtext
-				closeB.BackgroundColor3 = Theme.card
+				closeB.TextColor3 = DSHGui.Theme.subtext
+				closeB.BackgroundColor3 = DSHGui.Theme.card
 				closeB.BorderSizePixel = 0
 				closeB.AutoButtonColor = false
 				closeB.Position = UDim2.new(1, -42, 0, 10)
 				closeB.Size = UDim2.new(0, 30, 0, 30)
 				closeB.ZIndex = 203
 				closeB.Parent = card
-				makeCorner(closeB, 8)
+				DSHGui.makeCorner(closeB, 8)
 				closeB.Activated:Connect(closePicker)
 
 				searchBox = Instance.new("TextBox")
 				searchBox.Text = ""
 				searchBox.PlaceholderText = "Search country..."
 				searchBox.ClearTextOnFocus = false
-				searchBox.Font = FONTS.reg
+				searchBox.Font = DSHGui.FONTS.reg
 				searchBox.TextSize = 13
-				searchBox.TextColor3 = Theme.text
-				searchBox.PlaceholderColor3 = Theme.muted
+				searchBox.TextColor3 = DSHGui.Theme.text
+				searchBox.PlaceholderColor3 = DSHGui.Theme.muted
 				searchBox.TextXAlignment = Enum.TextXAlignment.Left
-				searchBox.BackgroundColor3 = Theme.track
+				searchBox.BackgroundColor3 = DSHGui.Theme.track
 				searchBox.BorderSizePixel = 0
 				searchBox.Position = UDim2.new(0, 16, 0, 44)
 				searchBox.Size = UDim2.new(1, -32, 0, 32)
 				searchBox.ZIndex = 203
 				searchBox.Parent = card
-				makeCorner(searchBox, 8)
+				DSHGui.makeCorner(searchBox, 8)
 				local pad = Instance.new("UIPadding")
 				pad.PaddingLeft = UDim.new(0, 10)
 				pad.PaddingRight = UDim.new(0, 10)
@@ -6352,7 +6353,7 @@ local function buildGUI()
 				list.BackgroundTransparency = 1
 				list.BorderSizePixel = 0
 				list.ScrollBarThickness = 4
-				list.ScrollBarImageColor3 = Theme.accent
+				list.ScrollBarImageColor3 = DSHGui.Theme.accent
 				list.AutomaticCanvasSize = Enum.AutomaticSize.Y
 				list.CanvasSize = UDim2.new(0, 0, 0, 0)
 				list.ZIndex = 203
@@ -6380,17 +6381,17 @@ local function buildGUI()
 							rb.Text = ""
 							rb.LayoutOrder = idx
 							rb.Size = UDim2.new(1, -8, 0, 36)
-							rb.BackgroundColor3 = selected and Theme.navActive or Theme.card
+							rb.BackgroundColor3 = selected and DSHGui.Theme.navActive or DSHGui.Theme.card
 							rb.BackgroundTransparency = 0.08
 							rb.AutoButtonColor = false
 							rb.ZIndex = 204
 							rb.Parent = list
-							makeCorner(rb, 8)
+							DSHGui.makeCorner(rb, 8)
 							local rl = Instance.new("TextLabel")
 							rl.Text = name
-							rl.Font = selected and FONTS.semi or FONTS.med
+							rl.Font = selected and DSHGui.FONTS.semi or DSHGui.FONTS.med
 							rl.TextSize = 13
-							rl.TextColor3 = selected and Theme.accent2 or Theme.text
+							rl.TextColor3 = selected and DSHGui.Theme.accent2 or DSHGui.Theme.text
 							rl.TextXAlignment = Enum.TextXAlignment.Left
 							rl.TextTruncate = Enum.TextTruncate.AtEnd
 							rl.BackgroundTransparency = 1
@@ -6410,9 +6411,9 @@ local function buildGUI()
 					if #rows == 0 then
 						local empty = Instance.new("TextLabel")
 						empty.Text = "No countries found"
-						empty.Font = FONTS.reg
+						empty.Font = DSHGui.FONTS.reg
 						empty.TextSize = 12
-						empty.TextColor3 = Theme.muted
+						empty.TextColor3 = DSHGui.Theme.muted
 						empty.BackgroundTransparency = 1
 						empty.Size = UDim2.new(1, -8, 0, 32)
 						empty.LayoutOrder = 1
@@ -6436,16 +6437,16 @@ local function buildGUI()
 			if picker and picker.Visible then closePicker() else openPicker() end
 		end)
 		row.MouseEnter:Connect(function()
-			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundColor3 = DSHGui.Theme.cardHover
 			row.BackgroundTransparency = 0.15
 			st.Transparency = 0.05
 		end)
 		row.MouseLeave:Connect(function()
-			row.BackgroundColor3 = Theme.card
+			row.BackgroundColor3 = DSHGui.Theme.card
 			row.BackgroundTransparency = 0.1
 			st.Transparency = 0.2
 		end)
-		controlRegistry[#controlRegistry + 1] = refresh
+		DSHState.controlRegistry[#DSHState.controlRegistry + 1] = refresh
 	end
 
 	local function makeButton(parent, labelText, iconName, primary, onClick, order)
@@ -6453,23 +6454,23 @@ local function buildGUI()
 		b.Text = ""
 		b.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
 		b.LayoutOrder = order
-		b.BackgroundColor3 = primary and Color3.fromRGB(255, 255, 255) or Theme.card
+		b.BackgroundColor3 = primary and Color3.fromRGB(255, 255, 255) or DSHGui.Theme.card
 		b.BackgroundTransparency = 0.08
 		b.AutoButtonColor = false
 		b.ZIndex = 11
 		b.Parent = parent
-		makeCorner(b, compact and 8 or 10)
-		local st = makeStroke(b, primary and Theme.accent or Theme.borderSoft, 1, 0.2)
-		if primary then makeGradient(b, Theme.accent, Theme.violet, 20) end
+		DSHGui.makeCorner(b, compact and 8 or 10)
+		local st = DSHGui.makeStroke(b, primary and DSHGui.Theme.accent or DSHGui.Theme.borderSoft, 1, 0.2)
+		if primary then DSHGui.makeGradient(b, DSHGui.Theme.accent, DSHGui.Theme.violet, 20) end
 
 		local iconSize = compact and 14 or 16
-		local icon = makeIcon(b, iconName, iconSize, primary and Color3.fromRGB(255, 255, 255) or Theme.subtext, 12)
+		local icon = DSHGui.makeIcon(b, iconName, iconSize, primary and Color3.fromRGB(255, 255, 255) or DSHGui.Theme.subtext, 12)
 		icon.Position = UDim2.new(0, compact and 12 or 14, 0.5, -iconSize / 2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
-		lbl.TextColor3 = Theme.text
-		lbl.Font = FONTS.semi
+		lbl.TextColor3 = DSHGui.Theme.text
+		lbl.Font = DSHGui.FONTS.semi
 		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6503,13 +6504,13 @@ local function buildGUI()
 		local card = Instance.new("Frame")
 		card.Size = UDim2.new(1, 0, 0, 0)
 		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.BackgroundColor3 = Theme.card
+		card.BackgroundColor3 = DSHGui.Theme.card
 		card.BackgroundTransparency = 0.1
 		card.LayoutOrder = order
 		card.ZIndex = 10
 		card.Parent = parent
-		makeCorner(card, 12)
-		makeStroke(card, Theme.borderSoft, 1, 0.2)
+		DSHGui.makeCorner(card, 12)
+		DSHGui.makeStroke(card, DSHGui.Theme.borderSoft, 1, 0.2)
 		local pad = Instance.new("UIPadding")
 		pad.PaddingTop = UDim.new(0, compact and 10 or 14)
 		pad.PaddingBottom = UDim.new(0, compact and 10 or 14)
@@ -6528,14 +6529,14 @@ local function buildGUI()
 		head.ZIndex = 11
 		head.Parent = card
 
-		local icon = makeIcon(head, iconName, 16, Theme.accent2, 12)
+		local icon = DSHGui.makeIcon(head, iconName, 16, DSHGui.Theme.accent2, 12)
 		icon.Position = UDim2.new(0, 0, 0.5, -8)
 
 		local t = Instance.new("TextLabel")
 		t.Text = titleText
-		t.Font = FONTS.semi
+		t.Font = DSHGui.FONTS.semi
 		t.TextSize = compact and 12 or 13
-		t.TextColor3 = Theme.text
+		t.TextColor3 = DSHGui.Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
 		t.Position = UDim2.new(0, 24, 0, 0)
@@ -6545,9 +6546,9 @@ local function buildGUI()
 
 		local bodyLbl = Instance.new("TextLabel")
 		bodyLbl.Text = bodyText
-		bodyLbl.Font = FONTS.reg
+		bodyLbl.Font = DSHGui.FONTS.reg
 		bodyLbl.TextSize = compact and 11 or 12
-		bodyLbl.TextColor3 = Theme.subtext
+		bodyLbl.TextColor3 = DSHGui.Theme.subtext
 		bodyLbl.TextWrapped = true
 		bodyLbl.TextXAlignment = Enum.TextXAlignment.Left
 		bodyLbl.TextYAlignment = Enum.TextYAlignment.Top
@@ -6593,24 +6594,24 @@ local function buildGUI()
 		local b = Instance.new("TextButton")
 		b.Text = ""
 		b.LayoutOrder = i
-		b.BackgroundColor3 = Theme.card
+		b.BackgroundColor3 = DSHGui.Theme.card
 		b.BackgroundTransparency = 0.1
 		b.AutoButtonColor = false
 		b.ZIndex = 11
 		b.Parent = presetRow
-		makeCorner(b, 12)
-		local st = makeStroke(b, Theme.borderSoft, 1, 0.2)
-		local grad = makeGradient(b, Theme.accent, Theme.violet, 20)
+		DSHGui.makeCorner(b, 12)
+		local st = DSHGui.makeStroke(b, DSHGui.Theme.borderSoft, 1, 0.2)
+		local grad = DSHGui.makeGradient(b, DSHGui.Theme.accent, DSHGui.Theme.violet, 20)
 		grad.Enabled = false
 
-		local icon = makeIcon(b, p.icon, compact and 15 or 18, Theme.subtext, 12)
+		local icon = DSHGui.makeIcon(b, p.icon, compact and 15 or 18, DSHGui.Theme.subtext, 12)
 		icon.Position = UDim2.new(0, compact and 10 or 12, 0, compact and 8 or 10)
 
 		local t = Instance.new("TextLabel")
 		t.Text = p.title
-		t.Font = FONTS.bold
+		t.Font = DSHGui.FONTS.bold
 		t.TextSize = compact and 11 or 13
-		t.TextColor3 = Theme.text
+		t.TextColor3 = DSHGui.Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
 		t.Position = UDim2.new(0, compact and 34 or 38, 0, compact and 5 or 7)
@@ -6620,9 +6621,9 @@ local function buildGUI()
 
 		local d = Instance.new("TextLabel")
 		d.Text = p.desc
-		d.Font = FONTS.reg
+		d.Font = DSHGui.FONTS.reg
 		d.TextSize = compact and 9 or 10
-		d.TextColor3 = Theme.muted
+		d.TextColor3 = DSHGui.Theme.muted
 		d.TextXAlignment = Enum.TextXAlignment.Left
 		d.TextTruncate = Enum.TextTruncate.AtEnd
 		d.BackgroundTransparency = 1
@@ -6640,19 +6641,19 @@ local function buildGUI()
 			if active then
 				b.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 				b.BackgroundTransparency = 0.84
-				st.Color = Theme.accent
+				st.Color = DSHGui.Theme.accent
 				st.Transparency = 0.25
 				t.TextColor3 = Color3.fromRGB(255, 255, 255)
-				d.TextColor3 = Theme.accent2
-				setIconColor(icon, Color3.fromRGB(255, 255, 255))
+				d.TextColor3 = DSHGui.Theme.accent2
+				DSHGui.setIconColor(icon, Color3.fromRGB(255, 255, 255))
 			else
-				b.BackgroundColor3 = hovered and Theme.cardHover or Theme.card
+				b.BackgroundColor3 = hovered and DSHGui.Theme.cardHover or DSHGui.Theme.card
 				b.BackgroundTransparency = 0.1
-				st.Color = Theme.borderSoft
+				st.Color = DSHGui.Theme.borderSoft
 				st.Transparency = 0.2
-				t.TextColor3 = Theme.text
-				d.TextColor3 = Theme.muted
-				setIconColor(icon, Theme.subtext)
+				t.TextColor3 = DSHGui.Theme.text
+				d.TextColor3 = DSHGui.Theme.muted
+				DSHGui.setIconColor(icon, DSHGui.Theme.subtext)
 			end
 		end
 		refresh()
@@ -6662,11 +6663,11 @@ local function buildGUI()
 			Config.Preset = p.name
 			local preset = getPresetValues(p.name)
 			for k, v in pairs(preset) do Config[k] = v end
-			for _, fn in pairs(controlRegistry) do pcall(fn) end
+			for _, fn in pairs(DSHState.controlRegistry) do pcall(fn) end
 			saveConfig()
 		end)
-		controlRegistry[#controlRegistry + 1] = refresh
-		presetCardRefreshers[#presetCardRefreshers + 1] = refresh
+		DSHState.controlRegistry[#DSHState.controlRegistry + 1] = refresh
+		DSHState.presetCardRefreshers[#DSHState.presetCardRefreshers + 1] = refresh
 	end
 
 	makeInfoCard(autoTab, "sliders-horizontal", "Editable presets", "Tap a preset to apply all of its settings at once. Each preset remembers your edits: change any slider or switch while it is active and the change is saved into that preset — tap the preset again and your customized version comes back. Reset preset edits in Config restores the defaults.", nextAuto())
@@ -6728,10 +6729,10 @@ local function buildGUI()
 
 	makeSection(genTab, "Diplomacy & Budget", nextGen())
 	makeSlider(genTab, "Aggression", 0, 100, 1, function() return Config.Aggression end, function(v) Config.Aggression = v end, nextGen(), function(v) return tostring(math.floor(v + 0.5)) end)
-	makeSlider(genTab, "Reserve Money", 0, 200000, 5000, function() return Config.ReserveMoney end, function(v) Config.ReserveMoney = v end, nextGen(), function(v) return "$" .. fmtShort(v) end)
-	makeSlider(genTab, "Target Daily Profit", 0, 5000, 100, function() return Config.MoneyMargin end, function(v) Config.MoneyMargin = v end, nextGen(), function(v) return "+$" .. fmtShort(v) end)
-	makeSlider(genTab, "Army Budget Share", 0, 100, 1, function() return Config.ArmyBudgetShare end, function(v) Config.ArmyBudgetShare = v end, nextGen(), pctText)
-	makeSlider(genTab, "Research Share", 0, 100, 1, function() return Config.ResearchShare end, function(v) Config.ResearchShare = v end, nextGen(), pctText)
+	makeSlider(genTab, "Reserve Money", 0, 200000, 5000, function() return Config.ReserveMoney end, function(v) Config.ReserveMoney = v end, nextGen(), function(v) return "$" .. DSHUtil.fmtShort(v) end)
+	makeSlider(genTab, "Target Daily Profit", 0, 5000, 100, function() return Config.MoneyMargin end, function(v) Config.MoneyMargin = v end, nextGen(), function(v) return "+$" .. DSHUtil.fmtShort(v) end)
+	makeSlider(genTab, "Army Budget Share", 0, 100, 1, function() return Config.ArmyBudgetShare end, function(v) Config.ArmyBudgetShare = v end, nextGen(), DSHGui.pctText)
+	makeSlider(genTab, "Research Share", 0, 100, 1, function() return Config.ResearchShare end, function(v) Config.ResearchShare = v end, nextGen(), DSHGui.pctText)
 	makeSlider(genTab, "War Target Threshold", 0, 100, 1, function() return Config.WarTargetThreshold end, function(v) Config.WarTargetThreshold = v end, nextGen(), function(v) return tostring(math.floor(v + 0.5)) end)
 
 	-- ========================================================================
@@ -6742,13 +6743,13 @@ local function buildGUI()
 	local function nextEco() ecoOrder += 1; return ecoOrder end
 
 	makeSection(ecoTab, "Industry", nextEco())
-	makeSlider(ecoTab, "Factory Share", 0, 100, 1, function() return Config.FactoryShare end, function(v) Config.FactoryShare = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Factory Share", 0, 100, 1, function() return Config.FactoryShare end, function(v) Config.FactoryShare = v end, nextEco(), DSHGui.pctText)
 	makeToggle(ecoTab, "Use Custom Production", function() return Config.UseCustomProduction end, function(v) Config.UseCustomProduction = v end, nextEco())
-	makeSlider(ecoTab, "Infantry Equipment", 0, 100, 1, function() return Config.ProdInfantry end, function(v) Config.ProdInfantry = v end, nextEco(), pctText)
-	makeSlider(ecoTab, "Tank Parts", 0, 100, 1, function() return Config.ProdTank end, function(v) Config.ProdTank = v end, nextEco(), pctText)
-	makeSlider(ecoTab, "Anti-Tank", 0, 100, 1, function() return Config.ProdAntiTank end, function(v) Config.ProdAntiTank = v end, nextEco(), pctText)
-	makeSlider(ecoTab, "Fuel", 0, 100, 1, function() return Config.ProdFuel end, function(v) Config.ProdFuel = v end, nextEco(), pctText)
-	makeSlider(ecoTab, "Consumer Goods", 0, 100, 1, function() return Config.ProdConsumer end, function(v) Config.ProdConsumer = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Infantry Equipment", 0, 100, 1, function() return Config.ProdInfantry end, function(v) Config.ProdInfantry = v end, nextEco(), DSHGui.pctText)
+	makeSlider(ecoTab, "Tank Parts", 0, 100, 1, function() return Config.ProdTank end, function(v) Config.ProdTank = v end, nextEco(), DSHGui.pctText)
+	makeSlider(ecoTab, "Anti-Tank", 0, 100, 1, function() return Config.ProdAntiTank end, function(v) Config.ProdAntiTank = v end, nextEco(), DSHGui.pctText)
+	makeSlider(ecoTab, "Fuel", 0, 100, 1, function() return Config.ProdFuel end, function(v) Config.ProdFuel = v end, nextEco(), DSHGui.pctText)
+	makeSlider(ecoTab, "Consumer Goods", 0, 100, 1, function() return Config.ProdConsumer end, function(v) Config.ProdConsumer = v end, nextEco(), DSHGui.pctText)
 
 	-- ========================================================================
 	-- Tab: Military
@@ -6758,13 +6759,13 @@ local function buildGUI()
 	local function nextMil() milOrder += 1; return milOrder end
 
 	makeSection(milTab, "Army Composition", nextMil())
-	makeSlider(milTab, "Infantry Ratio", 0, 100, 1, function() return Config.RatioInfantry end, function(v) Config.RatioInfantry = v end, nextMil(), pctText)
-	makeSlider(milTab, "Tank Ratio", 0, 100, 1, function() return Config.RatioTanks end, function(v) Config.RatioTanks = v end, nextMil(), pctText)
-	makeSlider(milTab, "Anti-Tank Ratio", 0, 100, 1, function() return Config.RatioAntiTank end, function(v) Config.RatioAntiTank = v end, nextMil(), pctText)
+	makeSlider(milTab, "Infantry Ratio", 0, 100, 1, function() return Config.RatioInfantry end, function(v) Config.RatioInfantry = v end, nextMil(), DSHGui.pctText)
+	makeSlider(milTab, "Tank Ratio", 0, 100, 1, function() return Config.RatioTanks end, function(v) Config.RatioTanks = v end, nextMil(), DSHGui.pctText)
+	makeSlider(milTab, "Anti-Tank Ratio", 0, 100, 1, function() return Config.RatioAntiTank end, function(v) Config.RatioAntiTank = v end, nextMil(), DSHGui.pctText)
 	makeSlider(milTab, "Attack Group Size", 1, 5, 1, function() return Config.SquadSize end, function(v) Config.SquadSize = v end, nextMil(), function(v) return tostring(math.floor(v + 0.5)) end)
 	makeSection(milTab, "Navy & Air", nextMil())
-	makeSlider(milTab, "Navy Share", 0, 100, 1, function() return Config.NavyShare end, function(v) Config.NavyShare = v end, nextMil(), pctText)
-	makeSlider(milTab, "Air Share", 0, 100, 1, function() return Config.AirShare end, function(v) Config.AirShare = v end, nextMil(), pctText)
+	makeSlider(milTab, "Navy Share", 0, 100, 1, function() return Config.NavyShare end, function(v) Config.NavyShare = v end, nextMil(), DSHGui.pctText)
+	makeSlider(milTab, "Air Share", 0, 100, 1, function() return Config.AirShare end, function(v) Config.AirShare = v end, nextMil(), DSHGui.pctText)
 	makeInfoCard(milTab, "swords", "Division Behavior", "Every ready division attacks an enemy tile or unit next to it — from any tile it stands on. Without an enemy nearby it takes one step along the shortest land route to the nearest front. A division that is already moving is re-routed the moment an enemy appears next to it or a better target shows up.", nextMil())
 
 	-- ========================================================================
@@ -6780,17 +6781,17 @@ local function buildGUI()
 		local me = getMyCountry()
 		local list = {}
 		local colorCount = {}
-		local cache = getMapCache()
+		local cache = DSHMap.getMapCache()
 		for _, t in ipairs(cache.tiles) do
-			if not isSea(t) then
-				local h = tileColorHex(t)
+			if not DSHMap.isSea(t) then
+				local h = DSHMap.tileColorHex(t)
 				if h ~= "" then colorCount[h] = (colorCount[h] or 0) + 1 end
 			end
 		end
-		for name, obj in pairs(countryByName) do
-			if obj and getAttr(obj, "isDead") ~= true and (not me or name ~= me.Name)
-				and (getAttr(obj, "tileCount", 0) or 0) > 0 then
-				local col = getAttr(obj, "color")
+		for name, obj in pairs(DSHMap.countryByName) do
+			if obj and DSHUtil.getAttr(obj, "isDead") ~= true and (not me or name ~= me.Name)
+				and (DSHUtil.getAttr(obj, "tileCount", 0) or 0) > 0 then
+				local col = DSHUtil.getAttr(obj, "color")
 				local hex = typeof(col) == "Color3" and col:ToHex() or nil
 				if hex and (colorCount[hex] or 0) > 0 then list[#list + 1] = name end
 			end
@@ -6823,7 +6824,7 @@ local function buildGUI()
 	makeButton(cfgTab, "Reset to preset", "rotate-ccw", false, function()
 		local preset = getPresetValues(Config.Preset)
 		for k, v in pairs(preset) do Config[k] = v end
-		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		for _, fn in pairs(DSHState.controlRegistry) do pcall(fn) end
 		saveConfig()
 		return "Reset done"
 	end, nextCfg())
@@ -6834,7 +6835,7 @@ local function buildGUI()
 		end
 		local preset = getPresetValues(Config.Preset)
 		for k, v in pairs(preset) do Config[k] = v end
-		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		for _, fn in pairs(DSHState.controlRegistry) do pcall(fn) end
 		saveConfig()
 		return "Presets reset"
 	end, nextCfg())
@@ -6877,9 +6878,9 @@ local function buildGUI()
 	pill.Visible = false
 	pill.ZIndex = 50
 	pill.Parent = screenGui
-	makeCorner(pill, 14)
-	makeStroke(pill, Theme.border, 1, 0.1)
-	makeGradient(pill, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
+	DSHGui.makeCorner(pill, 14)
+	DSHGui.makeStroke(pill, DSHGui.Theme.border, 1, 0.1)
+	DSHGui.makeGradient(pill, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
 
 	local pillLogo = Instance.new("Frame")
 	pillLogo.Size = UDim2.new(0, 28, 0, 28)
@@ -6888,8 +6889,8 @@ local function buildGUI()
 	pillLogo.BorderSizePixel = 0
 	pillLogo.ZIndex = 51
 	pillLogo.Parent = pill
-	makeCorner(pillLogo, 8)
-	makeGradient(pillLogo, Theme.accent, Theme.violet, 45)
+	DSHGui.makeCorner(pillLogo, 8)
+	DSHGui.makeGradient(pillLogo, DSHGui.Theme.accent, DSHGui.Theme.violet, 45)
 
 	local pillLogoText = Instance.new("TextLabel")
 	pillLogoText.Text = "DS"
@@ -6903,8 +6904,8 @@ local function buildGUI()
 
 	local pillTitle = Instance.new("TextLabel")
 	pillTitle.Text = "DeepSeek Hub"
-	pillTitle.TextColor3 = Theme.text
-	pillTitle.Font = FONTS.bold
+	pillTitle.TextColor3 = DSHGui.Theme.text
+	pillTitle.Font = DSHGui.FONTS.bold
 	pillTitle.TextSize = 13
 	pillTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pillTitle.BackgroundTransparency = 1
@@ -6916,16 +6917,16 @@ local function buildGUI()
 	local pillDot = Instance.new("Frame")
 	pillDot.Size = UDim2.new(0, 6, 0, 6)
 	pillDot.Position = UDim2.new(0, 47, 0, 31)
-	pillDot.BackgroundColor3 = Theme.success
+	pillDot.BackgroundColor3 = DSHGui.Theme.success
 	pillDot.BorderSizePixel = 0
 	pillDot.ZIndex = 52
 	pillDot.Parent = pill
-	makeCorner(pillDot, 3)
+	DSHGui.makeCorner(pillDot, 3)
 
 	local pillStatus = Instance.new("TextLabel")
 	pillStatus.Text = "Running"
-	pillStatus.TextColor3 = Theme.subtext
-	pillStatus.Font = FONTS.reg
+	pillStatus.TextColor3 = DSHGui.Theme.subtext
+	pillStatus.Font = DSHGui.FONTS.reg
 	pillStatus.TextSize = 10
 	pillStatus.TextXAlignment = Enum.TextXAlignment.Left
 	pillStatus.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6934,12 +6935,12 @@ local function buildGUI()
 	pillStatus.Size = UDim2.new(1, -100, 0, 14)
 	pillStatus.ZIndex = 52
 	pillStatus.Parent = pill
-	guiRefs.pillStatus = pillStatus
-	guiRefs.pillDot = pillDot
+	DSHState.guiRefs.pillStatus = pillStatus
+	DSHState.guiRefs.pillDot = pillDot
 
 	local pillHint = Instance.new("TextLabel")
 	pillHint.Text = "▲"
-	pillHint.TextColor3 = Theme.subtext
+	pillHint.TextColor3 = DSHGui.Theme.subtext
 	pillHint.Font = Enum.Font.GothamBold
 	pillHint.TextSize = 10
 	pillHint.BackgroundTransparency = 1
@@ -6953,12 +6954,12 @@ local function buildGUI()
 	pillClose.AutoButtonColor = false
 	pillClose.Size = UDim2.new(0, compact and 34 or 28, 0, compact and 34 or 28)
 	pillClose.Position = UDim2.new(1, compact and -40 or -34, 0.5, compact and -17 or -14)
-	pillClose.BackgroundColor3 = Theme.card
+	pillClose.BackgroundColor3 = DSHGui.Theme.card
 	pillClose.BackgroundTransparency = 0.4
 	pillClose.ZIndex = 53
 	pillClose.Parent = pill
-	makeCorner(pillClose, 9)
-	local pillCloseIcon = makeIcon(pillClose, "x", 13, Theme.subtext, 54)
+	DSHGui.makeCorner(pillClose, 9)
+	local pillCloseIcon = DSHGui.makeIcon(pillClose, "x", 13, DSHGui.Theme.subtext, 54)
 	pillCloseIcon.Position = UDim2.new(0.5, -6.5, 0.5, -6.5)
 
 	local pillDrag = Instance.new("Frame")
@@ -7082,8 +7083,8 @@ local function buildGUI()
 	resizeGrip.Parent = main
 	local resizeMark = Instance.new("TextLabel")
 	resizeMark.Text = "\u{25E2}"
-	resizeMark.TextColor3 = Theme.muted
-	resizeMark.Font = FONTS.bold
+	resizeMark.TextColor3 = DSHGui.Theme.muted
+	resizeMark.Font = DSHGui.FONTS.bold
 	resizeMark.TextSize = compact and 16 or 13
 	resizeMark.TextXAlignment = Enum.TextXAlignment.Right
 	resizeMark.TextYAlignment = Enum.TextYAlignment.Bottom
@@ -7206,7 +7207,7 @@ function DeepSeekShowError(message)
 end
 
 local function main()
-	pcall(refreshCountryMaps)
+	pcall(DSHMap.refreshCountryMaps)
 	pcall(setupEventHandlers)
 	local okGui, guiErr = pcall(buildGUI)
 	if not okGui then
@@ -7218,7 +7219,7 @@ local function main()
 	end
 	pcall(loadConfig)
 	BotStatus.phase = "running"
-	publishStatus()
+	DSHUtil.publishStatus()
 
 	local tick = 0
 	while true do
@@ -7231,45 +7232,45 @@ local function main()
 				if Config.AutoCountry then trySelectCountry() end
 				BotStatus.phase = "waiting for country"
 				BotStatus.country = "-"
-				publishStatus()
+				DSHUtil.publishStatus()
 				return
 			end
 			BotStatus.country = country.Name
-			BotStatus.money = getAttr(country, "money", 0)
-			BotStatus.pp = getAttr(country, "politicalPower", 0)
-			BotStatus.manpower = getAttr(country, "manpower", 0)
-			BotStatus.divisions = getAttr(country, "divisions", 0)
+			BotStatus.money = DSHUtil.getAttr(country, "money", 0)
+			BotStatus.pp = DSHUtil.getAttr(country, "politicalPower", 0)
+			BotStatus.manpower = DSHUtil.getAttr(country, "manpower", 0)
+			BotStatus.divisions = DSHUtil.getAttr(country, "divisions", 0)
 			BotStatus.phase = "running"
 
-			if tick % 30 == 0 then refreshCountryMaps() end
+			if tick % 30 == 0 then DSHMap.refreshCountryMaps() end
 
-			if Config.AutoProduction then safeCall("production", managerProduction, country) end
-			if Config.AutoResearch then safeCall("research", managerResearch, country) end
-			if Config.AutoStability then safeCall("stability", managerStability, country) end
-			if Config.AutoGovernment then safeCall("government", managerGovernment, country) end
-			if Config.AutoPolicies then safeCall("policies", managerPolicies, country) end
-			if Config.AutoOperations then safeCall("operations", managerOperations, country) end
-			if Config.AutoDiplomacy then safeCall("diplomacy", managerDiplomacy, country) end
-			if Config.AutoArmy then safeCall("army", managerArmyTargets, country) end
+			if Config.AutoProduction then DSHUtil.safeCall("production", managerProduction, country) end
+			if Config.AutoResearch then DSHUtil.safeCall("research", managerResearch, country) end
+			if Config.AutoStability then DSHUtil.safeCall("stability", managerStability, country) end
+			if Config.AutoGovernment then DSHUtil.safeCall("government", managerGovernment, country) end
+			if Config.AutoPolicies then DSHUtil.safeCall("policies", managerPolicies, country) end
+			if Config.AutoOperations then DSHUtil.safeCall("operations", managerOperations, country) end
+			if Config.AutoDiplomacy then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
+			if Config.AutoArmy then DSHUtil.safeCall("army", managerArmyTargets, country) end
 			if Config.AutoArmyGroups then
-				safeCall("armyGroups", setupArmyGroups, country)
-				safeCall("assignTroops", assignTroopsToGroups, country)
+				DSHUtil.safeCall("armyGroups", setupArmyGroups, country)
+				DSHUtil.safeCall("assignTroops", assignTroopsToGroups, country)
 			end
-			if Config.AutoCities then safeCall("cities", managerCities, country) end
-			if Config.AutoGenerals then safeCall("generals", managerGenerals, country) end
-			if Config.AutoNavy then safeCall("navy", managerNavy, country) end
-			if Config.AutoFleets and canCall("mgr_fleets", 2) then safeCall("fleets", managerFleets, country) end
-			if Config.AutoAirforce then safeCall("airforce", managerAirforce, country) end
-			if Config.AutoTileProjects and canCall("mgr_tileProjects", 4) then safeCall("tileProjects", managerTileProjects, country) end
-			if Config.AutoStrikes and canCall("mgr_strikes", 3) then safeCall("strikes", managerStrikes, country) end
-			if Config.AutoMissiles and canCall("mgr_missiles", 3) then safeCall("missiles", managerMissiles, country) end
+			if Config.AutoCities then DSHUtil.safeCall("cities", managerCities, country) end
+			if Config.AutoGenerals then DSHUtil.safeCall("generals", managerGenerals, country) end
+			if Config.AutoNavy then DSHUtil.safeCall("navy", managerNavy, country) end
+			if Config.AutoFleets and DSHUtil.canCall("mgr_fleets", 2) then DSHUtil.safeCall("fleets", managerFleets, country) end
+			if Config.AutoAirforce then DSHUtil.safeCall("airforce", managerAirforce, country) end
+			if Config.AutoTileProjects and DSHUtil.canCall("mgr_tileProjects", 4) then DSHUtil.safeCall("tileProjects", managerTileProjects, country) end
+			if Config.AutoStrikes and DSHUtil.canCall("mgr_strikes", 3) then DSHUtil.safeCall("strikes", managerStrikes, country) end
+			if Config.AutoMissiles and DSHUtil.canCall("mgr_missiles", 3) then DSHUtil.safeCall("missiles", managerMissiles, country) end
 
-			safeCall("armyMovement", managerArmyMovement, country)
+			DSHUtil.safeCall("armyMovement", managerArmyMovement, country)
 
-			publishStatus()
+			DSHUtil.publishStatus()
 		end)
-		if not ok then logError("main", err) end
-		publishPerf(os.clock() - tickStart)
+		if not ok then DSHUtil.logError("main", err) end
+		DSHUtil.publishPerf(os.clock() - tickStart)
 		task.wait(1)
 	end
 end
