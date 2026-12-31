@@ -1202,6 +1202,7 @@ end
 
 local TECH_PRIORITY = {
 	"Industry I", "Industry II", "Industry III",
+	"Shipyard I", "Shipyard II", "Transport Ship I", "Transport Ship II", "Shipyard III",
 	"Infantry Equipment II", "Infantry Equipment III", "Infantry Equipment IV",
 	"Tank Parts II", "Tank Parts III", "Tank Parts IV",
 	"Tank Turret I", "Tank Turret II", "Tank Turret III", "Tank Turret IV",
@@ -1216,9 +1217,8 @@ local TECH_PRIORITY = {
 	"Anti Air I", "Anti Air II", "Anti Air III",
 	"Airfield II", "Airfield III",
 	"Fighter II", "CAS II", "Bomber II",
-	"Shipyard I", "Shipyard II", "Shipyard III",
 	"Destroyer I", "Destroyer II", "Battleship I", "Battleship II",
-	"Submarine I", "Submarine II", "Transport Ship I", "Transport Ship II",
+	"Submarine I", "Submarine II",
 	"Aircraft Carrier I", "Nuclear-Powered Carrier",
 	"Coastal Defences", "Naval Mines",
 	"Intelligence I", "Intelligence II", "Intelligence III",
@@ -3779,13 +3779,13 @@ local function managerNavy(country)
 	local navyMult = 0.5 + Config.NavyShare / 100
 	local roleOrder = { "Transport", "Destroyer", "Submarine", "Battleship", "Carrier" }
 	local baseCaps = atWar
-		and { Transport = 8, Destroyer = 10, Submarine = 5, Battleship = 5, Carrier = 1 }
-		or { Transport = 5, Destroyer = 6, Submarine = 3, Battleship = 2, Carrier = 1 }
+		and { Transport = 12, Destroyer = 10, Submarine = 5, Battleship = 5, Carrier = 1 }
+		or { Transport = 8, Destroyer = 6, Submarine = 3, Battleship = 2, Carrier = 1 }
 	for _, role in ipairs(roleOrder) do
 		local cap = math.floor((baseCaps[role] or 0) * navyMult + 0.5)
 		if role == "Transport" then
 			local prepNow = not atWar and getPrepareTarget(country) ~= nil
-			if atWar or prepNow then cap = math.max(cap, atWar and 8 or 5) end
+			if atWar or prepNow then cap = math.max(cap, atWar and 12 or 8) end
 		end
 		local have = roleCounts[role] or 0
 		if have < cap then
@@ -3796,7 +3796,9 @@ local function managerNavy(country)
 					local ok, p = pcall(NavyCommon.GetShipPrice, tech, navy)
 					if ok and type(p) == "number" then price = p end
 				end
-				local reserve = math.max(4000, Config.ReserveMoney * 0.2) + getResearchWish(country, 250000)
+				local shipWish = getResearchWish(country, 250000)
+				if role == "Transport" then shipWish = math.min(shipWish, 6000) end
+				local reserve = math.max(role == "Transport" and 3000 or 4000, Config.ReserveMoney * (role == "Transport" and 0.15 or 0.2)) + shipWish
 				if money >= price + reserve then
 					if canCall("shipBuy", 3) then
 						for _, city in ipairs(ports) do
@@ -3815,6 +3817,7 @@ local function managerNavy(country)
 	end
 	local map = getMapCache().map
 	local ownHex = getAttr(country, "color") and getAttr(country, "color"):ToHex() or ""
+	local upgradedShip = false
 	for _, city in ipairs(ports) do
 		local port = city:FindFirstChild("Port")
 		if port then
@@ -3842,6 +3845,31 @@ local function managerNavy(country)
 							fire(PortRemotes.LoadDivisionOnShip, ship)
 							markAction()
 							loadsLeft -= 1
+						end
+					end
+				end
+			end
+			if not upgradedShip then
+				for _, ship in ipairs(docked:GetChildren()) do
+					if ship:IsA("ObjectValue") and shipRole(getAttr(ship, "shipType")) == "Transport" then
+						local st = getAttr(ship, "shipType")
+						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+						if type(loaded) ~= "table" then loaded = {} end
+						if #loaded == 0 and NavyCommon and NavyCommon.GetShipUpgrade and canCall("upgradeShip_" .. ship.Name, 8) then
+							local nextType, cost = NavyCommon.GetShipUpgrade(st, country)
+							local nextTech = nextType and techs:FindFirstChild(nextType)
+							if nextType and type(cost) == "number" and cost > 0 and nextTech and getAttr(nextTech, "progress", 0) == 1 then
+								local reserve = math.max(3000, Config.ReserveMoney * 0.15) + math.min(getResearchWish(country, 250000), 6000)
+								if money >= cost + reserve then
+									local ok = invoke(PortRemotes.UpgradeShips, city, { ship })
+									if ok then
+										markAction()
+										money -= cost
+										upgradedShip = true
+										break
+									end
+								end
+							end
 						end
 					end
 				end
