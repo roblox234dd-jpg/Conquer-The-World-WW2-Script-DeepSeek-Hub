@@ -30,13 +30,13 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 - Divisions move at any time, not only at war: they march to staging posts on the target border or to guard posts on other fronts, stop once in position and stay put instead of shuffling
 - Navy: ports, frequent transport use at war (up to 8 divisions embark, faster loading and port exits, bigger transport cap, savings for transports), multi-beach naval invasions, warship fleets hunting enemy fleets
 - Landing reaction: an enemy fleet with loaded transports next to our coast makes the nearest healthy divisions rush to defend the beach (`react=coast:<tile>xN` in debug)
-- Diplomacy: alliances (Accept Alliances switch; requests from the war target or a country being prepared against are ignored and Auto Alliance never befriends the target), peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
+- Diplomacy: respects your manual choices — never ends wars you started yourself (no peace offers and no accepted peace deals) and never re-allies countries you rejected or removed from allies (Allow blocked alliances in Config clears the list); Accept Alliances is off by default, requests from the war target or a country being prepared against are ignored and Auto Alliance never befriends the target; peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
 - Stability: Crackdown, propaganda, protection from civil war and safe puppet handling
 - English menu with Lucide icons: tabs Auto / General / Economy / Military / Diplomacy / Config / About; collapsible draggable mini bar for phones
 - Mobile layout: horizontal tab bar, compact rows, 2-column preset/toggle grids, resize grip in the bottom-right corner, sliders drag without scrolling the page
 - Drag the panel only by the grip handle in the top-left corner — titles and buttons no longer move the window
 - Auto tab presets: Classic, Normal, Aggressive, Money, Naval — one tap applies all settings; every preset remembers your edits (Reset preset edits in Config restores defaults)
-- Module switches: choose what the bot does automatically, including Accept Alliances, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
+- Module switches: choose what the bot does automatically, including Accept Alliances, Respect My Diplomacy, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
 
 ## Executor compatibility
 
