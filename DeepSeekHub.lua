@@ -894,8 +894,10 @@ local function computeProductionWeights(country)
 		if items:FindFirstChild(name) and stockOf(name) < 5 then addWeight(name, 0.018) end
 	end
 	if hasAnyAirfield(country) then
+		local atWarNow = #enemyNames(country) > 0
+		local planeW = (atWarNow and 0.06 or 0.03) * math.clamp((Config.AirShare or 50) / 50, 0.25, 2)
 		for _, name in ipairs(PLANE_NAMES) do
-			if items:FindFirstChild(name) then addWeight(name, 0.025) end
+			if items:FindFirstChild(name) then addWeight(name, planeW) end
 		end
 	end
 	local total = 0
@@ -1177,6 +1179,7 @@ local TECH_PRIORITY = {
 	"Tank Parts II", "Tank Parts III", "Tank Parts IV",
 	"Tank Turret I", "Tank Turret II", "Tank Turret III", "Tank Turret IV",
 	"Anti-Tank I", "Anti-Tank II", "Anti-Tank III",
+	"Airfield I", "Fighter I", "CAS I", "Bomber I",
 	"Infantry Attack Equipment I", "Infantry Attack Equipment II",
 	"Infantry Armor II", "Infantry Armor III", "Infantry Armor IV",
 	"Support Equipment I", "Support Equipment II", "Support Equipment III",
@@ -1184,8 +1187,8 @@ local TECH_PRIORITY = {
 	"Mechanization I", "Mechanization II", "Mechanization III",
 	"Fortifications I", "Fortifications II", "Fortifications III",
 	"Anti Air I", "Anti Air II", "Anti Air III",
-	"Airfield I", "Airfield II", "Airfield III",
-	"Fighter I", "Fighter II", "CAS I", "CAS II", "Bomber I", "Bomber II",
+	"Airfield II", "Airfield III",
+	"Fighter II", "CAS II", "Bomber II",
 	"Shipyard I", "Shipyard II", "Shipyard III",
 	"Destroyer I", "Destroyer II", "Battleship I", "Battleship II",
 	"Submarine I", "Submarine II", "Transport Ship I", "Transport Ship II",
@@ -3288,13 +3291,41 @@ local function managerFleets(country)
 	local seaTargetList = {}
 	for seaTile in pairs(seaTargets) do seaTargetList[#seaTargetList + 1] = seaTile end
 	if #landingTargets == 0 and #enemyFleets == 0 then return end
-	local function landingScore(tile)
+	local cityPriority = {}
+	for name in pairs(enemySet) do
+		local obj = countryByName[name]
+		local cities = obj and getChild(obj, "Cities")
+		if cities then
+			for _, city in ipairs(cities:GetChildren()) do
+				local tn = getAttr(city, "tileName")
+				local ct = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
+				if ct then
+					local prio = 80
+					if getAttr(city, "isCapital") == true then prio = 180 end
+					if (cityPriority[ct] or 0) < prio then cityPriority[ct] = prio end
+				end
+			end
+		end
+	end
+	local landingBase = {}
+	for _, tile in ipairs(landingTargets) do
 		local score = 0
 		if getAttr(tile, "terrain") == "urban" then score += 120 end
 		local model = findEnemyModelOnTile(tile, enemySet)
 		if model then score -= combatScore(model) * 0.02 + 40 else score += 60 end
-		return score
+		score += cityPriority[tile] or 0
+		local nearestCity = math.huge
+		for ct in pairs(cityPriority) do
+			local d = (tile.Position - ct.Position).Magnitude
+			if d < nearestCity then nearestCity = d end
+		end
+		if nearestCity < math.huge then score -= nearestCity * 0.15 end
+		landingBase[tile] = score
 	end
+	local function landingScore(tile)
+		return landingBase[tile] or 0
+	end
+	local usedLandings = {}
 	local clock = os.clock()
 	for _, entry in ipairs(fleets) do
 		local fleet = entry.fleet
@@ -3308,21 +3339,38 @@ local function managerFleets(country)
 			local targetTile = nil
 			local path = nil
 			if loaded > 0 then
-				-- Loaded transports: amphibious landing on an enemy coast first.
+				-- Loaded transports: spread landings across several beaches, preferring
+				-- enemy cities/capitals and shores far from the ones already chosen.
 				local candidates = {}
-				for _, tile in ipairs(landingTargets) do candidates[#candidates + 1] = tile end
+				for _, tile in ipairs(landingTargets) do
+					if not usedLandings[tile] then candidates[#candidates + 1] = tile end
+				end
+				if #candidates == 0 then
+					for _, tile in ipairs(landingTargets) do candidates[#candidates + 1] = tile end
+				end
+				local function spreadScore(tile)
+					local score = landingScore(tile)
+					local nearestUsed = math.huge
+					for usedTile in pairs(usedLandings) do
+						local d = (tile.Position - usedTile.Position).Magnitude
+						if d < nearestUsed then nearestUsed = d end
+					end
+					if nearestUsed < math.huge then score += math.min(nearestUsed, 600) * 0.08 end
+					return score
+				end
 				table.sort(candidates, function(a, b)
-					local sa, sb = landingScore(a), landingScore(b)
+					local sa, sb = spreadScore(a), spreadScore(b)
 					if sa ~= sb then return sa > sb end
 					return (a.Position - currentTile.Position).Magnitude < (b.Position - currentTile.Position).Magnitude
 				end)
 				local tries = 0
 				for _, tile in ipairs(candidates) do
 					tries += 1
-					if tries > 25 then break end
+					if tries > 30 then break end
 					local p = findNavalPath(currentTile, tile, allowed)
 					if p and #p >= 2 and #p < 100 then path = p; targetTile = tile; break end
 				end
+				if targetTile then usedLandings[targetTile] = true end
 				if not path then
 					local best, bestDist = nil, math.huge
 					for _, seaTile in ipairs(seaTargetList) do
@@ -3365,26 +3413,42 @@ end
 -- Airforce
 -- ============================================================================
 local lastAirDeploy = -1000
+local lastAirfieldTry = {}
 local function managerAirforce(country)
 	if Config.AirShare <= 0 then return end
-	local airforce = getChild(country, "Airforce")
 	local cities = getChild(country, "Cities")
 	local techs = getChild(country, "Techs")
-	if not airforce or not cities or not techs then return end
+	if not cities or not techs then return end
+	local airforce = getChild(country, "Airforce")
 	local money = getAttr(country, "money", 0) or 0
 	local wish = getResearchWish(country, 20000)
+	local baseCost = (airforce and getAttr(airforce, "airfieldBaseUpgradeCost", 15000)) or 15000
+	local perLevel = (airforce and getAttr(airforce, "airfieldUpgradeCostPerLvl", 10000)) or 10000
+	local maxLvl = (airforce and getAttr(airforce, "airfieldUpgradeLimit", getAttr(airforce, "airfieldMaxLvl", 6))) or 6
 	local airfields = {}
+	local bestCity = nil
 	for _, city in ipairs(cities:GetChildren()) do
 		local airfield = city:FindFirstChild("Airfield")
-		if airfield then airfields[#airfields + 1] = { city = city, airfield = airfield } end
+		if airfield then
+			airfields[#airfields + 1] = { city = city, airfield = airfield }
+		elseif bestCity == nil or getAttr(city, "isCapital") == true then
+			bestCity = city
+		end
 	end
-	if #airfields == 0 then return end
+	if #airfields == 0 then
+		-- No airfield yet: construct the first one in our capital (the upgrade
+		-- remote also builds level 1 when the city has no airfield).
+		if bestCity and money >= baseCost + 15000 + wish and canCall("airfieldBuild", 20) then
+			invoke(PlanesRemotes.TryUpgradeAirfield, bestCity); markAction()
+		end
+		return
+	end
 	table.sort(airfields, function(a, b)
-		return (getAttr(a.airfield, "planeCount", 0) or 0) > (getAttr(b.airfield, "planeCount", 0) or 0)
+		local pa = getAttr(a.airfield, "planeCount", 0) or 0
+		local pb = getAttr(b.airfield, "planeCount", 0) or 0
+		if pa ~= pb then return pa > pb end
+		return (getAttr(a.airfield, "level", 1) or 1) > (getAttr(b.airfield, "level", 1) or 1)
 	end)
-	local baseCost = getAttr(airforce, "airfieldBaseUpgradeCost", 15000) or 15000
-	local perLevel = getAttr(airforce, "airfieldUpgradeCostPerLvl", 10000) or 10000
-	local maxLvl = getAttr(airforce, "airfieldUpgradeLimit", getAttr(airforce, "airfieldMaxLvl", 6)) or 6
 	local main = airfields[1]
 	local level = getAttr(main.airfield, "level", 1) or 1
 	if level < maxLvl then
@@ -3393,8 +3457,11 @@ local function managerAirforce(country)
 			invoke(PlanesRemotes.TryUpgradeAirfield, main.city); markAction()
 		end
 	end
-	if (getAttr(main.airfield, "priority", 0) or 0) <= 0 and canCall("airfieldPriority", 20) then
-		fire(PlanesRemotes.SetAirfieldPriority, main.city, true)
+	for _, entry in ipairs(airfields) do
+		local af = entry.airfield
+		if (getAttr(af, "priority", 0) or 0) <= 0 and canCall("airfieldPriority_" .. entry.city.Name, 20) then
+			fire(PlanesRemotes.SetAirfieldPriority, entry.city, true)
+		end
 	end
 	local items = getChild(country, "ProductionItems")
 	if items then
@@ -3411,51 +3478,123 @@ local function managerAirforce(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	local cache = getMapCache()
-	for _, entry in ipairs(airfields) do
-		local airfield = entry.airfield
-		local planeCount = getAttr(airfield, "planeCount", 0) or 0
-		if planeCount > 0 then
-			local cityTile = cache.map and cache.map:FindFirstChild(getAttr(entry.city, "tileName") or "") or nil
-			local cityPos = cityTile and cityTile.Position or nil
-			local targetTile, bestDist = nil, math.huge
-			for _, tile in ipairs(cache.tiles) do
-				if not isSea(tile) then
-					local owner = tileCountryName(tile)
-					if owner and enemySet[owner] then
-						local dist = cityPos and (tile.Position - cityPos).Magnitude or 0
-						if getAttr(tile, "terrain") == "urban" then dist = dist * 0.6 end
-						if dist < bestDist then bestDist = dist; targetTile = tile end
+	local airMap = Workspace:FindFirstChild("AirMap")
+	local enemyCityPrio = {}
+	for name in pairs(enemySet) do
+		local obj = countryByName[name]
+		local cl = obj and getChild(obj, "Cities")
+		if cl then
+			for _, city in ipairs(cl:GetChildren()) do
+				local tn = getAttr(city, "tileName")
+				local ct = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
+				if ct then
+					local prio = 60
+					if getAttr(city, "isCapital") == true then prio = 160 end
+					if (enemyCityPrio[ct] or 0) < prio then enemyCityPrio[ct] = prio end
+				end
+			end
+		end
+	end
+	local myColor = getAttr(country, "color")
+	local myHex = typeof(myColor) == "Color3" and myColor:ToHex() or nil
+	-- Score enemy air regions: prefer regions with enemy units, cities/capitals
+	-- and enemy transports heading for our coast.
+	local regionScore = {}
+	local regionTarget = {}
+	local regionEnemyTile = {}
+	for _, tile in ipairs(cache.tiles) do
+		local regionName = getAttr(tile, "airRegion")
+		if regionName then
+			local score = 0
+			local target = nil
+			if not isSea(tile) then
+				local owner = tileCountryName(tile)
+				if owner and enemySet[owner] then
+					score += 12
+					local model = findEnemyModelOnTile(tile, enemySet)
+					if model then score += 60 + math.min(combatScore(model), 120) * 0.5 end
+					if getAttr(tile, "terrain") == "urban" then score += 80 end
+					score += enemyCityPrio[tile] or 0
+					if regionEnemyTile[regionName] == nil then regionEnemyTile[regionName] = tile end
+					if (enemyCityPrio[tile] or 0) > 0 or score >= 80 then target = tile end
+				elseif myHex and tileColorHex(tile) == myHex then
+					local model = findEnemyModelOnTile(tile, enemySet)
+					if model then score += 55 end
+				end
+			else
+				for _, model in ipairs(tile:GetChildren()) do
+					if model:IsA("Model") then
+						local fc = getAttr(model, "country")
+						if type(fc) == "string" and enemySet[fc] then
+							local _, _, loaded = fleetPower(model)
+							if loaded > 0 and myHex then
+								for _, n in ipairs(cache.adj[tile] or {}) do
+									if not isSea(n) and tileColorHex(n) == myHex then
+										score += 110
+										target = tile
+										break
+									end
+								end
+							end
+						end
 					end
 				end
 			end
-			if not targetTile then continue end
-			local data = jdec(getAttr(airfield, "planeData"), {})
-			if type(data) ~= "table" then data = {} end
-			local planeData = {}
-			local any = false
-			for _, planeName in ipairs(PLANE_NAMES) do
-				local n = tonumber(data[planeName]) or 0
-				if n > 0 then
-					local send = math.max(1, math.floor(n * 0.5 + 0.5))
-					planeData[planeName] = send; any = true
-				else planeData[planeName] = 0 end
-			end
-			if any then
-				local items2 = getChild(country, "ProductionItems")
-				local nStock2 = getAttr(items2 and items2:FindFirstChild("Nuke"), "stock", 0) or 0
-				local useNuke = nStock2 >= 1 and (planeData["Bomber II"] or 0) > 0
-				local ok, result
-				if useNuke then
-					planeData["Bomber II"] = math.min(planeData["Bomber II"], 1)
-					ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, targetTile, planeData, "nuke")
-				else
-					local regionName = getAttr(targetTile, "airRegion")
-					local airMap = Workspace:FindFirstChild("AirMap")
-					local airTile = airMap and regionName and airMap:FindFirstChild(regionName)
-					if airTile then ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, airTile, planeData) end
+			if score > 0 then
+				regionScore[regionName] = (regionScore[regionName] or 0) + score
+				if target and (regionTarget[regionName] == nil or score > regionTarget[regionName].score) then
+					regionTarget[regionName] = { tile = target, score = score }
 				end
-				if ok then lastAirDeploy = os.clock(); markAction() end
-				break
+			end
+		end
+	end
+	local bestRegion, bestRegionScore = nil, 0
+	for regionName, score in pairs(regionScore) do
+		if score > bestRegionScore then bestRegionScore = score; bestRegion = regionName end
+	end
+	if not bestRegion then return end
+	local airTile = airMap and airMap:FindFirstChild(bestRegion)
+	local targetTile = regionTarget[bestRegion] and regionTarget[bestRegion].tile or regionEnemyTile[bestRegion]
+	if not targetTile then return end
+	local clock = os.clock()
+	local deployed = 0
+	for _, entry in ipairs(airfields) do
+		if deployed >= 2 then break end
+		local airfield = entry.airfield
+		local planeCount = getAttr(airfield, "planeCount", 0) or 0
+		if planeCount > 0 then
+			local lastTry = lastAirfieldTry[entry.city]
+			if not lastTry or clock - lastTry > 12 then
+				local data = jdec(getAttr(airfield, "planeData"), {})
+				if type(data) ~= "table" then data = {} end
+				local planeData = {}
+				local any = false
+				for _, planeName in ipairs(PLANE_NAMES) do
+					local n = tonumber(data[planeName]) or 0
+					if n > 0 then
+						local send = math.max(1, math.floor(n * 0.7 + 0.5))
+						planeData[planeName] = send; any = true
+					else planeData[planeName] = 0 end
+				end
+				if any then
+					local items2 = getChild(country, "ProductionItems")
+					local nStock2 = getAttr(items2 and items2:FindFirstChild("Nuke"), "stock", 0) or 0
+					local useNuke = nStock2 >= 1 and (planeData["Bomber II"] or 0) > 0
+					if useNuke and isSea(targetTile) then targetTile = regionEnemyTile[bestRegion] or targetTile end
+					local ok, result
+					if useNuke then
+						planeData["Bomber II"] = math.min(planeData["Bomber II"], 1)
+						ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, targetTile, planeData, "nuke")
+					elseif airTile then
+						ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, airTile, planeData)
+					end
+					lastAirfieldTry[entry.city] = clock
+					if ok then
+						lastAirDeploy = clock
+						deployed += 1
+						markAction()
+					end
+				end
 			end
 		end
 	end
@@ -5404,7 +5543,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war (Air Share), basic air techs are researched earlier, the first airfield is built automatically, and planes strike enemy air regions with units, cities, capitals or transports near our coast — 70% of planes from up to two airfields per strike, nukes on Bomber II", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
