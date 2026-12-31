@@ -3,6 +3,70 @@ local bases = {
     "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/",
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/",
 }
+local function guiParent()
+    local okH, hui = pcall(function()
+        if type(gethui) == "function" then return gethui() end
+        return nil
+    end)
+    if okH and typeof(hui) == "Instance" then return hui end
+    local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+    if okC and typeof(cg) == "Instance" then return cg end
+    local okP, pg = pcall(function()
+        local lp = game:GetService("Players").LocalPlayer
+        return lp and lp:FindFirstChild("PlayerGui")
+    end)
+    if okP and typeof(pg) == "Instance" then return pg end
+    return nil
+end
+local function bootUI(text, isError)
+    pcall(function()
+        local pg = guiParent()
+        if not pg then return end
+        local sg = pg:FindFirstChild("DeepSeekHubBoot")
+        if not sg then
+            sg = Instance.new("ScreenGui")
+            sg.Name = "DeepSeekHubBoot"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 999998
+            sg.Parent = pg
+            local f = Instance.new("Frame")
+            f.Name = "Box"
+            f.Size = UDim2.new(0, 300, 0, 56)
+            f.Position = UDim2.new(0.5, -150, 0, 12)
+            f.BackgroundColor3 = Color3.fromRGB(11, 14, 21)
+            f.BorderSizePixel = 0
+            f.Parent = sg
+            local c = Instance.new("UICorner")
+            c.CornerRadius = UDim.new(0, 10)
+            c.Parent = f
+            local l = Instance.new("TextLabel")
+            l.Name = "Text"
+            l.Size = UDim2.new(1, -20, 1, 0)
+            l.Position = UDim2.new(0, 10, 0, 0)
+            l.BackgroundTransparency = 1
+            l.TextColor3 = Color3.fromRGB(230, 236, 255)
+            l.Font = Enum.Font.Gotham
+            l.TextSize = 13
+            l.TextWrapped = true
+            l.Text = text or ""
+            l.Parent = f
+        else
+            local box = sg:FindFirstChild("Box")
+            local lbl = box and box:FindFirstChild("Text")
+            if lbl then
+                lbl.Text = text or ""
+                lbl.TextColor3 = isError and Color3.fromRGB(255, 140, 140) or Color3.fromRGB(230, 236, 255)
+            end
+        end
+    end)
+end
+local function fail(msg)
+    bootUI(tostring(msg), true)
+    warn("[DeepSeek Hub] " .. tostring(msg))
+    error(msg)
+end
+bootUI("DeepSeek Hub: loading...", false)
 local function fetch(url)
     local ok, res = pcall(function() return game:HttpGet(url) end)
     if ok and type(res) == "string" and #res > 1000 then return res end
@@ -43,11 +107,8 @@ if not src then
         if complete(full) then src = full; break end
     end
 end
-local function fail(msg)
-    warn("[DeepSeek Hub] " .. tostring(msg))
-    error(msg)
-end
 if not src then fail("DeepSeek Hub: download failed or truncated - check internet or try another mirror/executor") end
+bootUI("DeepSeek Hub: starting...", false)
 if type(loadstring) ~= "function" then fail("DeepSeek Hub: executor has no loadstring") end
 local chunk, err = loadstring(src)
 if not chunk then fail("DeepSeek Hub: " .. tostring(err)) end
