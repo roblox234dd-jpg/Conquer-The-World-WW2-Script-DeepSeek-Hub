@@ -11,7 +11,7 @@ See `parts/scriptblox_description.md` (same text as below).
 
 ## Script field (paste this)
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub/main/dist/loader.lua"))()
 ```
 
 ## Thumbnail
@@ -46,16 +46,16 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 
 ## Loadscript
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub/main/DeepSeekHub.lua"))()
 ```
 Mirror (jsDelivr):
 ```lua
-loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua"))()
+loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub@main/DeepSeekHub.lua"))()
 ```
 
 ## Compatibility
 Works on PC & mobile executors (Delta, Arceus X, Codex, Fluxus, Hydrogen, Synapse, Wave, Solara, Xeno and similar) with HTTP, file API and GUI parent fallbacks. No external dependencies, single file, plain Lua/Luau. Mobile startup waits for remotes, skips file icon extraction on touch devices (text glyph fallback) and shows an on-screen error if startup fails. Icons fall back to text glyphs if the executor has no getcustomasset; config works with or without file APIs.
 
 ## Links
-- GitHub (open source, MIT): https://github.com/roblox234dd-jpg/DeepSeekHub
+- GitHub (open source, MIT): https://github.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub
 - Debug: Workspace.AutoGameDebug / Workspace.AutoGamePerf

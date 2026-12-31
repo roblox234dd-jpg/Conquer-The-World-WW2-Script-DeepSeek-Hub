@@ -1430,16 +1430,17 @@ local function managerResearch(country)
 
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local reserve = 2000 + math.floor((100 - Config.ResearchShare) * 40)
+	local canBuyNow = DSHUtil.canCall("techBuy", 0.3)
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
-		if not info.purchased then
-			if money >= info.price + reserve and DSHUtil.canCall("techBuy", 1.5) then
+		if not info.purchased and canBuyNow then
+			if money >= info.price + reserve then
 				local ok = DSHUtil.invoke(DSHRemotes.ResearchRemotes.TryPurchaseTech, info.tech)
 				if ok then info.purchased = true; money -= info.price end
 			end
 		end
 		if info.purchased and not inProgress[info.name] then
-			if DSHUtil.canCall("researchStart_" .. info.name, 1) then
+			if DSHUtil.canCall("researchStart_" .. info.name, 0.2) then
 				DSHUtil.fire(DSHRemotes.ResearchRemotes.StartResearch, info.tech)
 				inProgress[info.name] = true
 				freeSlots -= 1
@@ -5196,10 +5197,10 @@ end
 -- 24x24 white PNGs embedded as base64 and materialized via getcustomasset.
 -- ============================================================================
 DSHGui.ICON_DATA.fallback = {
-	zap = "A", ["sliders-horizontal"] = "G", factory = "E", swords = "M", handshake = "D",
-	["settings-2"] = "C", info = "i", flag = "C", ["circle-dollar-sign"] = "$", crown = "P",
-	shield = "D", users = "U", save = "S", ["folder-open"] = "L", ["rotate-ccw"] = "R",
-	scale = "C", flame = "F", coins = "M", minus = "–", x = "×",
+	zap = "⚡", ["sliders-horizontal"] = "⚙", factory = "🏭", swords = "⚔", handshake = "🤝",
+	["settings-2"] = "⚙", info = "ℹ", flag = "⚑", ["circle-dollar-sign"] = "$", crown = "♛",
+	shield = "🛡", users = "👥", save = "▣", ["folder-open"] = "📁", ["rotate-ccw"] = "↺",
+	scale = "⚖", flame = "🔥", coins = "◉", minus = "–", x = "×",
 }
 
 DSHGui.ICON_DATA.assetCache = {}
@@ -5234,8 +5235,7 @@ end
 	local url = ""
 	local b64 = DSHGui.ICON_DATA[name]
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
-	local touchOnly = DeepSeekTouchOnly()
-	if b64 and assetFn and type(writefile) == "function" and not touchOnly then
+	if b64 and assetFn and type(writefile) == "function" then
 		local data = nil
 		local function payload()
 			if not data then data = DSHGui.decodeBase64(b64) end
@@ -7031,37 +7031,29 @@ local function buildGUI()
 	-- is captured on the frame and applied from UserInputService.InputChanged, so
 	-- the window tracks the finger every frame instead of jumping. A tap without
 	-- movement expands the mini bar again.
-	local function makeDraggable(frame, sizeGetter, onTap)
-		frame.Active = true
+	local function makeDraggable(handle, target, sizeGetter, onTap)
+		handle.Active = true
 		local dragging = false
-		local dragInput, dragStart, startPos = nil, nil, nil
+		local dragStart, startPos = nil, nil
 		local moved = false
-		frame.InputBegan:Connect(function(input)
+		handle.InputBegan:Connect(function(input)
 			local ut = input.UserInputType
 			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
 			dragging = true
-			dragInput = nil
 			moved = false
 			dragStart = input.Position
-			startPos = frame.Position
-		end)
-		frame.InputChanged:Connect(function(input)
-			local ut = input.UserInputType
-			if dragging and (ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch) then
-				dragInput = input
-			end
+			startPos = target.Position
 		end)
 		UserInputService.InputChanged:Connect(function(input)
 			if not dragging then return end
 			local ut = input.UserInputType
 			if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
-			if dragInput ~= nil and input ~= dragInput then return end
 			local delta = input.Position - dragStart
 			if not moved and (math.abs(delta.X) > 4 or math.abs(delta.Y) > 4) then moved = true end
 			if moved then
 				local sw, sh = sizeGetter()
 				local x, y = clampToViewport(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y, sw, sh)
-				frame.Position = UDim2.new(0, x, 0, y)
+				target.Position = UDim2.new(0, x, 0, y)
 			end
 		end)
 		UserInputService.InputEnded:Connect(function(input)
@@ -7069,13 +7061,20 @@ local function buildGUI()
 			local ut = input.UserInputType
 			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
 			dragging = false
-			dragInput = nil
 			if not moved and onTap then onTap() end
 		end)
 	end
 
-	makeDraggable(dragHandle, function() return w, h end)
-	makeDraggable(pillDrag, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
+	local headerDrag = Instance.new("Frame")
+	headerDrag.Name = "HeaderDrag"
+	headerDrag.Size = UDim2.new(1, -(compact and 68 or 78), 1, 0)
+	headerDrag.BackgroundTransparency = 1
+	headerDrag.Active = true
+	headerDrag.ZIndex = 8
+	headerDrag.Parent = header
+	makeDraggable(headerDrag, host, function() return w, h end)
+	makeDraggable(dragHandle, host, function() return w, h end)
+	makeDraggable(pillDrag, pill, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
 
 	-- Resize grip in the bottom-right corner (mouse + touch)
 	local resizeGrip = Instance.new("TextButton")
