@@ -43,8 +43,13 @@ if not src then
         if complete(full) then src = full; break end
     end
 end
-if not src then error("DeepSeek Hub: download failed or truncated - check internet or try another mirror/executor") end
-if type(loadstring) ~= "function" then error("DeepSeek Hub: executor has no loadstring") end
+local function fail(msg)
+    warn("[DeepSeek Hub] " .. tostring(msg))
+    error(msg)
+end
+if not src then fail("DeepSeek Hub: download failed or truncated - check internet or try another mirror/executor") end
+if type(loadstring) ~= "function" then fail("DeepSeek Hub: executor has no loadstring") end
 local chunk, err = loadstring(src)
-if not chunk then error("DeepSeek Hub: " .. tostring(err)) end
-chunk()
+if not chunk then fail("DeepSeek Hub: " .. tostring(err)) end
+local ok, runErr = pcall(chunk)
+if not ok then fail("DeepSeek Hub runtime: " .. tostring(runErr)) end
