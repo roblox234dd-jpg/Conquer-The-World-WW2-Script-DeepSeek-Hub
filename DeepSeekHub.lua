@@ -6149,34 +6149,44 @@ local function buildGUI()
 		hit.Parent = row
 
 		local dragging = false
-		local function updateFromX(x)
-			local abs = track.AbsolutePosition
-			local size = track.AbsoluteSize
-			local a = math.clamp((x - abs.X) / math.max(1, size.X), 0, 1)
-			local v = minV + a * (maxV - minV)
-			v = math.floor(v / step + 0.5) * step
-			v = math.clamp(v, minV, maxV)
+		local dragInput = nil
+		local lastX = 0
+		local function setValue(v)
 			setter(v)
 			refresh()
 		end
 		hit.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			local ut = input.UserInputType
+			if ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch then
 				dragging = true
+				dragInput = input
+				lastX = input.Position.X
 				if scrollParent then pcall(function() scrollParent.ScrollingEnabled = false end) end
-				updateFromX(input.Position.X)
 			end
 		end)
-		UserInputService.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-				updateFromX(input.Position.X)
-			end
+		hit.InputChanged:Connect(function(input)
+			if not dragging then return end
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
+			if dragInput ~= nil and input ~= dragInput then return end
+			if ut == Enum.UserInputType.Touch and input.Position.X == lastX then return end
+			lastX = input.Position.X
+			local abs = track.AbsolutePosition
+			local size = track.AbsoluteSize
+			local a = math.clamp((lastX - abs.X) / math.max(1, size.X), 0, 1)
+			local v = minV + a * (maxV - minV)
+			v = math.floor(v / step + 0.5) * step
+			setValue(math.clamp(v, minV, maxV))
 		end)
-		UserInputService.InputEnded:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-				dragging = false
-				if scrollParent then pcall(function() scrollParent.ScrollingEnabled = true end) end
-				saveConfig()
-			end
+		hit.InputEnded:Connect(function(input)
+			if not dragging then return end
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+			if dragInput ~= nil and input ~= dragInput then return end
+			dragging = false
+			dragInput = nil
+			if scrollParent then pcall(function() scrollParent.ScrollingEnabled = true end) end
+			saveConfig()
 		end)
 		row.MouseEnter:Connect(function()
 			row.BackgroundColor3 = DSHGui.Theme.cardHover
