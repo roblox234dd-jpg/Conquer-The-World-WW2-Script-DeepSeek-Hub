@@ -120,7 +120,15 @@ local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 
+local task = task or { wait = wait, spawn = spawn, delay = delay }
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	for _ = 1, 150 do
+		task.wait(0.1)
+		LocalPlayer = Players.LocalPlayer
+		if LocalPlayer then break end
+	end
+end
 assert(LocalPlayer, "DeepSeek Hub must run on a Roblox client")
 
 local GENV = nil
@@ -364,8 +372,11 @@ local function saveConfig()
 end
 
 local function loadConfig()
-	if type(readfile) ~= "function" or type(isfile) ~= "function" then return false end
-	if not isfile(CONFIG_FILE) then return false end
+	if type(readfile) ~= "function" then return false end
+	if type(isfile) == "function" then
+		local okFile, exists = pcall(isfile, CONFIG_FILE)
+		if okFile and not exists then return false end
+	end
 	local ok, data = pcall(readfile, CONFIG_FILE)
 	if not ok or type(data) ~= "string" then return false end
 	local ok2, tbl = pcall(function() return HttpService:JSONDecode(data) end)
@@ -3611,16 +3622,17 @@ local ICON_FALLBACK = {
 
 local iconAssetCache = {}
 
+local B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64_LOOKUP = {}
+for i = 1, #B64_ALPHABET do B64_LOOKUP[B64_ALPHABET:sub(i, i)] = i - 1 end
+
 local function decodeBase64(b64)
-	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	local lookup = {}
-	for i = 1, #alphabet do lookup[alphabet:sub(i, i)] = i - 1 end
 	local out = {}
 	local acc, bits = 0, 0
 	for i = 1, #b64 do
 		local ch = b64:sub(i, i)
 		if ch == "=" then break end
-		local v = lookup[ch]
+		local v = B64_LOOKUP[ch]
 		if v then
 			acc = acc * 64 + v
 			bits += 6
@@ -3639,7 +3651,8 @@ local function getIconAsset(name)
 	if iconAssetCache[name] ~= nil then return iconAssetCache[name] end
 	local url = ""
 	local b64 = ICON_DATA[name]
-	if b64 and type(getcustomasset) == "function" and type(writefile) == "function" then
+	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
+	if b64 and assetFn and type(writefile) == "function" then
 		local data = nil
 		local function payload()
 			if not data then data = decodeBase64(b64) end
@@ -3647,12 +3660,17 @@ local function getIconAsset(name)
 		end
 		for _, path in ipairs({ "DeepSeekHubAssets/" .. name .. ".png", "DeepSeekHub_" .. name .. ".png" }) do
 			local ok, res = pcall(function()
-				if path:find("/") and type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("DeepSeekHubAssets") then
-					pcall(makefolder, "DeepSeekHubAssets")
+				if path:find("/") and type(isfolder) == "function" and type(makefolder) == "function" then
+					local okF, hasF = pcall(isfolder, "DeepSeekHubAssets")
+					if okF and not hasF then pcall(makefolder, "DeepSeekHubAssets") end
 				end
-				local exists = type(isfile) == "function" and isfile(path)
+				local exists = false
+				if type(isfile) == "function" then
+					local okE, resE = pcall(isfile, path)
+					exists = okE and resE == true
+				end
 				if not exists then writefile(path, payload()) end
-				return getcustomasset(path)
+				return assetFn(path)
 			end)
 			if ok and type(res) == "string" and res ~= "" then url = res; break end
 		end
@@ -3769,6 +3787,7 @@ end
 
 local function buildGUI()
 	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	if not playerGui then playerGui = LocalPlayer:WaitForChild("PlayerGui", 10) end
 	if not playerGui then return end
 	local old = playerGui:FindFirstChild("DeepSeekHub")
 	if old then old:Destroy() end
