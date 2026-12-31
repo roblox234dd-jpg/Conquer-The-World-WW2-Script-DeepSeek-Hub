@@ -26,7 +26,7 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 - Airforce: researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war and during preparation (Air Share), gives priority to forward airfields near the front and strikes only air regions its planes can reach (units, cities, capitals, transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II
 - Preparation before war (Prepare for War switch in Diplomacy tab): at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border — or to the nearest coast when there is no land border — lines them up along the front, builds border forts, forward airfields and ships; war justification starts only when the army and staging are ready
 - War Target list shows only countries present on the current map; switch Prepare for War off to skip the preparation phase entirely
-- War reserve: about a quarter of the divisions (at least one) stay home as a reserve instead of marching to the front
+- War reserve guards all fronts: about a quarter of the divisions (at least one) spread along our borders and coasts instead of marching to the front
 - Divisions move at any time, not only at war: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling
 - Navy: ports, loading transports, naval invasions, warship fleets hunting enemy fleets
 - Landing reaction: an enemy fleet with loaded transports next to our coast makes the nearest healthy divisions rush to defend the beach (`react=coast:<tile>xN` in debug)
