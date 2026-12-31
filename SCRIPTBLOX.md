@@ -39,6 +39,7 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **Economy & production** — budget control, factories, army production, consumer goods
 - **Research** — auto-picks techs and raises the profit target to save up for the cheapest available technology
 - **Army** — recruitment, army groups, generals, smart division movement: attacks, captures tiles, re-routes mid-move, stages on the border before war
+- **Squad tactics** — divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities; stacked divisions each get orders
 - **Navy & landings** — builds ships, loads divisions onto transports, sails and lands on enemy coasts; warships hunt enemy fleets when stronger (1.15x power margin)
 - **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
 - **Diplomacy** — alliances, peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
