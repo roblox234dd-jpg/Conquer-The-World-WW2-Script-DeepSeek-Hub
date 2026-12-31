@@ -25,6 +25,8 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 - Diplomacy: alliances, peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
 - Stability: Crackdown, propaganda, protection from civil war and safe puppet handling
 - English menu with Lucide icons: tabs Auto / General / Economy / Military / Diplomacy / Config / About; collapsible draggable mini bar for phones
+- Mobile layout: horizontal tab bar, compact rows, 2-column preset/toggle grids, resize grip in the bottom-right corner, sliders drag without scrolling the page
+- Drag the panel only by the grip handle in the top-left corner — titles and buttons no longer move the window
 - Auto tab presets: Classic, Normal, Aggressive, Money, Naval — one tap applies all settings; every preset remembers your edits (Reset preset edits in Config restores defaults)
 - Module switches: choose what the bot does automatically, including Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
 
