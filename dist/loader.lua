@@ -1,6 +1,6 @@
 local bases = {
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/",
     "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/",
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/",
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/",
 }
 local function fetch(url)
