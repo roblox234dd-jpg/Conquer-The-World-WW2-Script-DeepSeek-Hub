@@ -2530,6 +2530,7 @@ local function managerArmyMovement(country)
 
 	local attackOptions, stagingBorder = {}, {}
 	local stagingEnough = false
+	local guardPostSet = nil
 	local dist, queue = {}, {}
 	local freeDist, freeQueue = {}, {}
 
@@ -2615,27 +2616,12 @@ local function managerArmyMovement(country)
 		end
 		if #enemyList > 0 then
 			local total = #ownUnits
-			-- Keep about a quarter of the army (at least one division) at home as
-			-- a reserve; only the rest marches to the front.
-			local reserveCount = 0
-			if total >= 6 then reserveCount = math.max(1, math.floor(total * 0.25 + 0.5)) end
-			local reserveSet = {}
-			if reserveCount > 0 then
-				local byRear = {}
-				for _, u in ipairs(ownUnits) do
-					local d = freeDist[u.id] or dist[u.id] or 1e9
-					byRear[#byRear + 1] = { model = u.model, d = d }
-				end
-				table.sort(byRear, function(a, b) return a.d > b.d end)
-				for k = 1, math.min(reserveCount, #byRear) do reserveSet[byRear[k].model] = true end
-			end
-			table.clear(unitReserve)
-			for m in pairs(reserveSet) do unitReserve[m] = true end
-			-- Reserve divisions guard all our fronts: border and coastal tiles
-			-- spread around the country, not the attack front.
+			-- Frontier = our tiles next to a foreign country or the sea. Keep a
+			-- quarter of the army guarding the fronts that are not the attack
+			-- front (divisions already there stay), the rest marches to the enemy.
 			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
 			if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
-				local ids = {}
+				local ids, set = {}, {}
 				for _, i in ipairs(landIdx) do
 					if hexOf[i] == myHex then
 						local frontier = false
@@ -2644,57 +2630,38 @@ local function managerArmyMovement(country)
 							local h = hexOf[n]
 							if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
 						end
-						if frontier then ids[#ids + 1] = i end
+						if frontier then ids[#ids + 1] = i; set[i] = true end
 					end
 				end
-				guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids
+				guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids; guardFrontCache.set = set
 			end
-			local postKey = guardKey .. "|" .. tostring(reserveCount)
-			if guardPostCache.key ~= postKey or (clock - guardPostCache.t) > 8 then
-				local cand = guardFrontCache.ids
-				local posts = {}
-				local want = math.min(#cand, math.max(1, reserveCount))
-				if want > 0 then
-					local chosen = {}
-					posts[1] = cand[1]
-					chosen[cand[1]] = true
-					for _ = 2, want do
-						local bestId, bestD = nil, -1
-						for _, id in ipairs(cand) do
-							if not chosen[id] then
-								local pos = tileOf[id].Position
-								local minD = math.huge
-								for _, pid in ipairs(posts) do
-									local d = (pos - tileOf[pid].Position).Magnitude
-									if d < minD then minD = d end
-								end
-								if minD > bestD then bestD = minD; bestId = id end
-							end
-						end
-						if not bestId then break end
-						chosen[bestId] = true
-						posts[#posts + 1] = bestId
-					end
+			local otherFront = {}
+			for _, id in ipairs(guardFrontCache.ids or {}) do
+				local enemyAdj = false
+				for _, n in ipairs(adjIdx[id]) do
+					if enemyLand[n] or enemyModelOn[n] then enemyAdj = true; break end
 				end
-				guardPostCache.t = clock; guardPostCache.key = postKey; guardPostCache.count = reserveCount; guardPostCache.ids = posts
+				if not enemyAdj then otherFront[id] = true end
 			end
-			if reserveCount > 0 and #guardPostCache.ids > 0 then
-				local reserveUnits = {}
+			guardPostSet = next(otherFront) ~= nil and otherFront or nil
+			local reserveCount = 0
+			if total >= 6 then reserveCount = math.max(1, math.floor(total * 0.25 + 0.5)) end
+			local reserveSet = {}
+			if reserveCount > 0 then
+				local cand = {}
 				for _, u in ipairs(ownUnits) do
-					if reserveSet[u.model] then reserveUnits[#reserveUnits + 1] = u end
+					local onOther = otherFront[u.id] == true
+					local d = freeDist[u.id] or dist[u.id] or 1e9
+					cand[#cand + 1] = { model = u.model, onOther = onOther, d = d }
 				end
-				local usedPosts = {}
-				for _, u in ipairs(reserveUnits) do
-					local bestPost, bestD = nil, math.huge
-					for _, pid in ipairs(guardPostCache.ids) do
-						if not usedPosts[pid] then
-							local d = (u.tile.Position - tileOf[pid].Position).Magnitude
-							if d < bestD then bestD = d; bestPost = pid end
-						end
-					end
-					if bestPost then usedPosts[bestPost] = true; guardGoal[u.model] = bestPost end
-				end
+				table.sort(cand, function(a, b)
+					if a.onOther ~= b.onOther then return a.onOther end
+					return a.d > b.d
+				end)
+				for k = 1, math.min(reserveCount, #cand) do reserveSet[cand[k].model] = true end
 			end
+			table.clear(unitReserve)
+			for m in pairs(reserveSet) do unitReserve[m] = true end
 			local frontTotal = math.max(0, total - reserveCount)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
@@ -2772,11 +2739,12 @@ local function managerArmyMovement(country)
 			BotStatus.warPlan = table.concat(plan, ",")
 		end
 	else
-		-- 3b. Peace preparation: spread divisions over all our borders and
-		-- coasts as guard posts instead of marching everyone to one future enemy.
+		-- 3b. Peace preparation: divisions guard the nearest border or coast
+		-- (units already on a front stay there), so all fronts are covered
+		-- without marching everyone to one future enemy.
 		local guardKey = country.Name .. "|peace|" .. table.concat(stagingList, ",") .. "|" .. tostring(cache.version)
 		if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
-			local ids = {}
+			local ids, set = {}, {}
 			for _, i in ipairs(landIdx) do
 				if hexOf[i] == myHex then
 					local frontier = false
@@ -2785,51 +2753,12 @@ local function managerArmyMovement(country)
 						local h = hexOf[n]
 						if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
 					end
-					if frontier then ids[#ids + 1] = i end
+					if frontier then ids[#ids + 1] = i; set[i] = true end
 				end
 			end
-			guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids
+			guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids; guardFrontCache.set = set
 		end
-		local wantPosts = math.min(#guardFrontCache.ids, math.max(1, #ownUnits))
-		local postKey = guardKey .. "|" .. tostring(wantPosts)
-		if guardPostCache.key ~= postKey or (clock - guardPostCache.t) > 8 then
-			local cand = guardFrontCache.ids
-			local posts = {}
-			if wantPosts > 0 then
-				local chosen = {}
-				posts[1] = cand[1]
-				chosen[cand[1]] = true
-				for _ = 2, wantPosts do
-					local bestId, bestD = nil, -1
-					for _, id in ipairs(cand) do
-						if not chosen[id] then
-							local pos = tileOf[id].Position
-							local minD = math.huge
-							for _, pid in ipairs(posts) do
-								local d = (pos - tileOf[pid].Position).Magnitude
-								if d < minD then minD = d end
-							end
-							if minD > bestD then bestD = minD; bestId = id end
-						end
-					end
-					if not bestId then break end
-					chosen[bestId] = true
-					posts[#posts + 1] = bestId
-				end
-			end
-			guardPostCache.t = clock; guardPostCache.key = postKey; guardPostCache.count = wantPosts; guardPostCache.ids = posts
-		end
-		local usedPosts = {}
-		for _, u in ipairs(ownUnits) do
-			local bestPost, bestD = nil, math.huge
-			for _, pid in ipairs(guardPostCache.ids) do
-				if not usedPosts[pid] then
-					local d = (u.tile.Position - tileOf[pid].Position).Magnitude
-					if d < bestD then bestD = d; bestPost = pid end
-				end
-			end
-			if bestPost then usedPosts[bestPost] = true; guardGoal[u.model] = bestPost end
-		end
+		guardPostSet = next(guardFrontCache.set or {}) ~= nil and guardFrontCache.set or nil
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
 
@@ -2867,16 +2796,13 @@ local function managerArmyMovement(country)
 
 	-- Distance field toward the guard posts on all our fronts.
 	local guardDist, guardFree = nil, nil
-	if next(guardGoal) ~= nil then
+	if guardPostSet and next(guardPostSet) ~= nil then
 		guardDist, guardFree = {}, {}
 		local gq, gfq = {}, {}
-		for _, u in ipairs(ownUnits) do
-			local gid = guardGoal[u.model]
-			if gid and guardDist[gid] == nil then
-				guardDist[gid] = 0
-				gq[#gq + 1] = gid
-				if freeArr[gid] then guardFree[gid] = 0; gfq[#gfq + 1] = gid end
-			end
+		for gid in pairs(guardPostSet) do
+			guardDist[gid] = 0
+			gq[#gq + 1] = gid
+			if freeArr[gid] then guardFree[gid] = 0; gfq[#gfq + 1] = gid end
 		end
 		bfs(guardDist, gq, passArr)
 		bfs(guardFree, gfq, freeArr)
@@ -3064,11 +2990,19 @@ local function managerArmyMovement(country)
 				return stepToField(i, portFree, portDist, pid)
 			end
 		end
-		local guardId = guardGoal[unit]
-		if guardId then
-			if i == guardId then return nil end
-			local step = stepToField(i, guardFree, guardDist, guardId)
-			if step then return step end
+		if not atWar then
+			if guardPostSet then
+				if guardPostSet[i] then return nil end
+				local step = stepToField(i, guardFree, guardDist, -1)
+				if step then return step end
+				return nil
+			end
+		elseif unitReserve[unit] then
+			if guardPostSet then
+				if guardPostSet[i] then return nil end
+				local step = stepToField(i, guardFree, guardDist, -1)
+				if step then return step end
+			end
 			return nil
 		end
 		local squadId = squadTarget[unit]
