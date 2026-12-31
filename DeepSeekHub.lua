@@ -2885,7 +2885,7 @@ local function managerArmyMovement(country)
 				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
 				if reserveCount > total - 2 then reserveCount = math.max(0, total - 2) end
 			end
-			local _, postSet = pickGuardPosts(groups, reserveCount, false)
+			local _, postSet = pickGuardPosts(groups, reserveCount, true)
 			guardPostSet = next(postSet) ~= nil and postSet or nil
 			local reserveSet = {}
 			if reserveCount > 0 then
@@ -3197,6 +3197,11 @@ local function managerArmyMovement(country)
 					score += priorityTiles[n] or 0
 					if getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
 					score -= nearest * 0.2
+					local sticky = 0
+					for _, u in ipairs(ownUnits) do
+						if squadAssign[u.model] == n then sticky += 1 end
+					end
+					if sticky > 0 then score += 70 + sticky * 25 end
 					candidates[#candidates + 1] = { id = n, score = score, defHp = defHp, model = defModel }
 				end
 			end
@@ -3329,56 +3334,53 @@ local function managerArmyMovement(country)
 		end
 		local squadId = squadTarget[unit]
 		local squadEntry = squadId and squadTargets[squadId] or nil
+		local squadAdjacent = false
 		if squadEntry then
-			local adjacent = false
 			for _, n in ipairs(adjIdx[i]) do
-				if n == squadId then adjacent = true; break end
+				if n == squadId then squadAdjacent = true; break end
 			end
-			if adjacent then
-				local unitHp = getAttr(unit, "health", 100) or 100
-				if unitHp > 20.5 then
-					local readyCount, readyPower = 0, 0
-					local function addAttacker(hp, tileId)
-						if hp > 20.5 and tileId then
-							for _, n in ipairs(adjIdx[tileId]) do
-								if n == squadId then
-									readyCount += 1
-									readyPower += hp - 20
-									return
-								end
+		end
+		if squadAdjacent then
+			local unitHp = getAttr(unit, "health", 100) or 100
+			if unitHp > 20.5 then
+				local readyCount, readyPower = 0, 0
+				local function addAttacker(hp, tileId)
+					if hp > 20.5 and tileId then
+						for _, n in ipairs(adjIdx[tileId]) do
+							if n == squadId then
+								readyCount += 1
+								readyPower += hp - 20
+								return
 							end
 						end
 					end
-					for _, m in ipairs(squadEntry.members) do
-						if m.Parent then
-							local mid = nameToIdx[m.Parent.Name]
-							if mid then addAttacker(getAttr(m, "health", 100) or 100, mid) end
-						end
-					end
-					for _, u in ipairs(ownUnits) do
-						if u.model ~= unit and squadTarget[u.model] ~= squadId then
-							addAttacker(u.hp, u.id)
-						end
-					end
-					local already = tonumber(getAttr(squadEntry.model, "attackerCount", 0)) or 0
-					local defHp = tonumber(getAttr(squadEntry.model, "health", 100)) or 100
-					local needPower = (defHp - 10) * 1.6 / math.max(1, readyCount)
-					local enough = (readyCount >= 2 and readyPower >= needPower)
-						or (readyCount >= 1 and (defHp <= 40 or (already >= 1 and readyPower >= 25) or (unitHp >= 70 and defHp <= 55)))
-						or (squadSize <= 1 and readyPower >= (defHp - 10) * 2.1)
-					if enough then return squadId end
 				end
-				return nil
+				for _, m in ipairs(squadEntry.members) do
+					if m.Parent then
+						local mid = nameToIdx[m.Parent.Name]
+						if mid then addAttacker(getAttr(m, "health", 100) or 100, mid) end
+					end
+				end
+				for _, u in ipairs(ownUnits) do
+					if u.model ~= unit and squadTarget[u.model] ~= squadId then
+						addAttacker(u.hp, u.id)
+					end
+				end
+				local already = tonumber(getAttr(squadEntry.model, "attackerCount", 0)) or 0
+				local defHp = tonumber(getAttr(squadEntry.model, "health", 100)) or 100
+				local needPower = (defHp - 10) * 1.2 / math.max(1, readyCount)
+				local enough = (readyCount >= 1 and (readyPower >= needPower or unitHp >= 40 or defHp <= 45))
+					or readyCount >= 2
+					or already >= 1
+					or (squadSize <= 1 and readyPower >= (defHp - 10) * 1.5)
+				if enough then return squadId end
 			end
-			local step = stepToField(i, squadEntry.freeDist, squadEntry.dist, -1)
-			if step then return step end
 		end
 		local opts = attackOptions[i]
 		if opts then
 			-- Empty enemy tiles are captured by walking in. A tile held by an
-			-- enemy unit is attacked by ordering the move onto it (the unit turns
-			-- Attacking); a division at 20 health or less has retreated and
-			-- cannot attack.
+			-- enemy unit is attacked by ordering the move onto it; strong divisions
+			-- attack even alone, damaged ones wait for flankers.
 			local unitHp = getAttr(unit, "health", 100) or 100
 			local canFight = unitHp > 20.5
 			local bestScore, best = -math.huge, nil
@@ -3393,11 +3395,11 @@ local function managerArmyMovement(country)
 						local power = entry and entry.power or 0
 						local already = tonumber(getAttr(defender, "attackerCount", 0)) or 0
 						local defHp = tonumber(getAttr(defender, "health", 100)) or 100
-						-- Each attacker needs enough health (above the 20 retreat line)
-						-- to outlast the defender: the defender splits its damage between
-						-- all attackers, so more flankers need less health each.
-						local need = (defHp - 10) * 1.8 / math.max(1, count)
-						valid = power >= need or (already >= 1 and power >= 25) or (defHp <= 40 and unitHp > 40)
+						local need = (defHp - 10) * 1.2 / math.max(1, count)
+						valid = power >= need
+							or already >= 1
+							or unitHp >= 30
+							or count >= 2
 					end
 				else
 					valid = not claimed[n]
@@ -3417,8 +3419,14 @@ local function managerArmyMovement(country)
 					if enemyOfTile[n] ~= myEnemy then consider(n) end
 				end
 			end
-			return best
+			if best then return best end
 		end
+		if squadEntry and not squadAdjacent then
+			local step = stepToField(i, squadEntry.freeDist, squadEntry.dist, -1)
+			if step then return step end
+		end
+		if opts then return nil end
+		if squadAdjacent then return nil end
 		if stagingBorder[i] then return nil end
 		if stagingEnough then return nil end
 		if atWar and unitReserve[unit] then return nil end
