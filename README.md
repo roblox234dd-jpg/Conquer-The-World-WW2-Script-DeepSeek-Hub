@@ -20,6 +20,8 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 
 - Auto country selection, economy, production and research (saves up for the cheapest available technology)
 - Army: recruitment, groups, generals, division movement, attacks and tile capture
+- Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities; stacked divisions each receive orders
+- Landings send 2-4 divisions together and landed pairs attack as a squad
 - Navy: ports, loading transports, naval invasions, warship fleets hunting enemy fleets
 - Landing reaction: an enemy fleet with loaded transports next to our coast makes the nearest healthy divisions rush to defend the beach (`react=coast:<tile>xN` in debug)
 - Diplomacy: alliances, peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
