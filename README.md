@@ -7,37 +7,8 @@ Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Moder
 ## Loadscript
 
 ```lua
-local urls = {
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua",
-    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
-    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
-}
-local src
-for _, url in ipairs(urls) do
-    local ok, res = pcall(function()
-        if type(game.HttpGetAsync) == "function" then return game:HttpGetAsync(url) end
-        return game:HttpGet(url)
-    end)
-    if ok and type(res) == "string" and #res > 500 then src = res; break end
-    local ok2, res2 = pcall(function()
-        local req = (type(request) == "function" and request)
-            or (type(http_request) == "function" and http_request)
-            or (type(syn) == "table" and syn.request)
-        if not req then return nil end
-        local r = req({ Url = url, Method = "GET" })
-        if type(r) == "table" then return r.Body or r.body end
-    end)
-    if ok2 and type(res2) == "string" and #res2 > 500 then src = res2; break end
-end
-if not src then error("DeepSeek Hub: loader download failed - check internet or try another mirror") end
-local fn = loadstring or load
-if type(fn) ~= "function" then error("DeepSeek Hub: executor has no loadstring/load") end
-local chunk, err = fn(src)
-if not chunk then error("DeepSeek Hub: " .. tostring(err)) end
-chunk()
+(loadstring or load)(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua"))()
 ```
-
-The loader downloads the bot in two ~116 KB parts (`dist/DeepSeekHub.part1.lua` + `part2.lua`), verifies the `DeepSeekHubEnd` marker and only then runs it. If a mobile executor cuts off long HTTP responses, the parts are fetched separately and the full source is assembled before `loadstring`, so the script is no longer truncated.
 
 ## Features
 
