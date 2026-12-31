@@ -1,5 +1,7 @@
 # DeepSeek Hub V1
 
+![DeepSeek Hub V1](thumbnail.png)
+
 Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Modern / any map). It picks a country, manages economy, army, navy, research and diplomacy, fights wars and reacts to threats on its own.
 
 ## Loadscript
