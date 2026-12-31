@@ -4,6 +4,11 @@ local bases = {
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/",
 }
 local function guiParent()
+    local okP, pg = pcall(function()
+        local lp = game:GetService("Players").LocalPlayer
+        return lp and lp:FindFirstChild("PlayerGui")
+    end)
+    if okP and typeof(pg) == "Instance" then return pg end
     local okH, hui = pcall(function()
         if type(gethui) == "function" then return gethui() end
         return nil
@@ -11,11 +16,6 @@ local function guiParent()
     if okH and typeof(hui) == "Instance" then return hui end
     local okC, cg = pcall(function() return game:GetService("CoreGui") end)
     if okC and typeof(cg) == "Instance" then return cg end
-    local okP, pg = pcall(function()
-        local lp = game:GetService("Players").LocalPlayer
-        return lp and lp:FindFirstChild("PlayerGui")
-    end)
-    if okP and typeof(pg) == "Instance" then return pg end
     return nil
 end
 local function bootUI(text, isError)
