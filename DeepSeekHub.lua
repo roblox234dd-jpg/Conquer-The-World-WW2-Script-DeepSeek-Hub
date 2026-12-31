@@ -2294,6 +2294,9 @@ local lastOrderTarget = setmetatable({}, { __mode = "k" })
 local pendingOrder = setmetatable({}, { __mode = "k" })
 local unitWarTarget = setmetatable({}, { __mode = "k" })
 local unitReserve = setmetatable({}, { __mode = "k" })
+local guardGoal = setmetatable({}, { __mode = "k" })
+local guardFrontCache = { t = -1000, key = nil, ids = {} }
+local guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
 local embarkGoal = setmetatable({}, { __mode = "k" })
 local defendGoal = setmetatable({}, { __mode = "k" })
 local squadAssign = setmetatable({}, { __mode = "k" })
@@ -2320,6 +2323,7 @@ local function managerArmyMovement(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	BotStatus.reaction = ""
+	table.clear(guardGoal)
 
 	local stagingSet, stagingList = getStagingTargets(country)
 	if atWar then
@@ -2666,6 +2670,70 @@ local function managerArmyMovement(country)
 			end
 			table.clear(unitReserve)
 			for m in pairs(reserveSet) do unitReserve[m] = true end
+			-- Reserve divisions guard all our fronts: border and coastal tiles
+			-- spread around the country, not the attack front.
+			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
+			if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
+				local ids = {}
+				for _, i in ipairs(landIdx) do
+					if hexOf[i] == myHex then
+						local frontier = false
+						for _, n in ipairs(adjIdx[i]) do
+							if cache.sea and cache.sea[tileOf[n]] then frontier = true; break end
+							local h = hexOf[n]
+							if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
+						end
+						if frontier then ids[#ids + 1] = i end
+					end
+				end
+				guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids
+			end
+			local postKey = guardKey .. "|" .. tostring(reserveCount)
+			if guardPostCache.key ~= postKey or (clock - guardPostCache.t) > 8 then
+				local cand = guardFrontCache.ids
+				local posts = {}
+				local want = math.min(#cand, math.max(1, reserveCount))
+				if want > 0 then
+					local chosen = {}
+					posts[1] = cand[1]
+					chosen[cand[1]] = true
+					for _ = 2, want do
+						local bestId, bestD = nil, -1
+						for _, id in ipairs(cand) do
+							if not chosen[id] then
+								local pos = tileOf[id].Position
+								local minD = math.huge
+								for _, pid in ipairs(posts) do
+									local d = (pos - tileOf[pid].Position).Magnitude
+									if d < minD then minD = d end
+								end
+								if minD > bestD then bestD = minD; bestId = id end
+							end
+						end
+						if not bestId then break end
+						chosen[bestId] = true
+						posts[#posts + 1] = bestId
+					end
+				end
+				guardPostCache.t = clock; guardPostCache.key = postKey; guardPostCache.count = reserveCount; guardPostCache.ids = posts
+			end
+			if reserveCount > 0 and #guardPostCache.ids > 0 then
+				local reserveUnits = {}
+				for _, u in ipairs(ownUnits) do
+					if reserveSet[u.model] then reserveUnits[#reserveUnits + 1] = u end
+				end
+				local usedPosts = {}
+				for _, u in ipairs(reserveUnits) do
+					local bestPost, bestD = nil, math.huge
+					for _, pid in ipairs(guardPostCache.ids) do
+						if not usedPosts[pid] then
+							local d = (u.tile.Position - tileOf[pid].Position).Magnitude
+							if d < bestD then bestD = d; bestPost = pid end
+						end
+					end
+					if bestPost then usedPosts[bestPost] = true; guardGoal[u.model] = bestPost end
+				end
+			end
 			local frontTotal = math.max(0, total - reserveCount)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
@@ -2873,6 +2941,23 @@ local function managerArmyMovement(country)
 		bfs(defendFree, dfq, freeArr)
 	end
 
+	-- Distance field toward the guard posts on all our fronts.
+	local guardDist, guardFree = nil, nil
+	if next(guardGoal) ~= nil then
+		guardDist, guardFree = {}, {}
+		local gq, gfq = {}, {}
+		for _, u in ipairs(ownUnits) do
+			local gid = guardGoal[u.model]
+			if gid and guardDist[gid] == nil then
+				guardDist[gid] = 0
+				gq[#gq + 1] = gid
+				if freeArr[gid] then guardFree[gid] = 0; gfq[#gfq + 1] = gid end
+			end
+		end
+		bfs(guardDist, gq, passArr)
+		bfs(guardFree, gfq, freeArr)
+	end
+
 	-- 4. Reservation: moving units keep their target tile, every new order
 	-- reserves its own, so two divisions never pick the same tile.
 	local claimed = {}
@@ -3053,6 +3138,15 @@ local function managerArmyMovement(country)
 			if pid then
 				if i == pid then return nil end
 				return stepToField(i, portFree, portDist, pid)
+			end
+		end
+		if atWar then
+			local guardId = guardGoal[unit]
+			if guardId then
+				if i == guardId then return nil end
+				local step = stepToField(i, guardFree, guardDist, guardId)
+				if step then return step end
+				return nil
 			end
 		end
 		local squadId = squadTarget[unit]
@@ -4030,6 +4124,7 @@ local function managerAirforce(country)
 			end
 		end
 	end
+	if deployed == 0 then lastAirDeploy = clock end
 end
 
 -- ============================================================================
@@ -5989,7 +6084,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border, lines them up along the front, builds border forts, forward airfields and ships — and starts the war justification only when the army and staging are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War reserve: about a quarter of the divisions (at least one) stay home as a reserve instead of marching to the front", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border, lines them up along the front, builds border forts, forward airfields and ships — and starts the war justification only when the army and staging are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War reserve guards all fronts: about a quarter of the divisions (at least one) stay spread along our borders and coasts instead of marching to the front", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
