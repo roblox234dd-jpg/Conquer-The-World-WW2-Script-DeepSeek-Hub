@@ -4,11 +4,10 @@ local bases = {
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/",
 }
 local function fetch(url)
-    local ok, res = pcall(function()
-        if type(game.HttpGetAsync) == "function" then return game:HttpGetAsync(url) end
-        return game:HttpGet(url)
-    end)
+    local ok, res = pcall(function() return game:HttpGet(url) end)
     if ok and type(res) == "string" and #res > 1000 then return res end
+    local ok1, res1 = pcall(function() return game:HttpGetAsync(url) end)
+    if ok1 and type(res1) == "string" and #res1 > 1000 then return res1 end
     local ok2, res2 = pcall(function()
         local req = (type(request) == "function" and request)
             or (type(http_request) == "function" and http_request)
@@ -45,8 +44,7 @@ if not src then
     end
 end
 if not src then error("DeepSeek Hub: download failed or truncated - check internet or try another mirror/executor") end
-local fn = loadstring or load
-if type(fn) ~= "function" then error("DeepSeek Hub: executor has no loadstring/load") end
-local chunk, err = fn(src)
+if type(loadstring) ~= "function" then error("DeepSeek Hub: executor has no loadstring") end
+local chunk, err = loadstring(src)
 if not chunk then error("DeepSeek Hub: " .. tostring(err)) end
 chunk()
