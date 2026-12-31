@@ -42,10 +42,13 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **Squad tactics** — divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities; stacked divisions each get orders
 - **Navy & landings** — builds ships, loads divisions onto transports, sails and lands on enemy coasts; warships hunt enemy fleets when stronger (1.15x power margin)
 - **Multi-beach landings** — loaded transports pick different enemy beaches: enemy cities and capitals first, then shores far from the beaches already chosen, so fleets no longer all land on one coast
-- **Airforce** — researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war (Air Share), and strikes enemy air regions with units, cities, capitals or transports near our coast — 70% of planes from up to two airfields per strike, nukes on Bomber II
+- **Airforce** — researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war and during preparation (Air Share), prioritizes forward airfields near the front and strikes only air regions its planes can reach (units, cities, capitals, transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II
+- **Preparation before war** (Prepare for War switch) — at peace the bot picks a target (War Target or best neighbour), marches divisions to its border or nearest coast, lines them along the front, builds forts, forward airfields and ships; justification starts only when army and staging are ready
+- **War Target list** — shows only countries present on the current map
+- **Divisions move at any time** — peacetime staging to the prepared front happens continuously, not only during war
 - **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
 - **Diplomacy** — alliances, peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
-- **War Target** — Diplomacy tab → "Attack country" → searchable country list; the bot justifies war, builds up divisions, stages on the border, builds forts and attacks when ready
+- **War Target** — Diplomacy tab → "Attack country" → searchable list of countries on the map; justifies war, builds up, stages and attacks when ready
 - **Presets** — Classic, Normal, Aggressive, Money, Naval: one tap applies ready settings; every preset remembers your edits (Reset preset edits in Config)
 - **Full control** — toggle any module (Auto Army, Auto Navy, Auto Research, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research, ...) and tune every slider in the menu
 - **Phone friendly UI** — English interface with a collapsible draggable mini bar; mobile layout with horizontal tab bar, compact rows, 2-column grids and a resize grip in the bottom-right corner; drag the panel only by the grip handle so titles and buttons stay clickable
