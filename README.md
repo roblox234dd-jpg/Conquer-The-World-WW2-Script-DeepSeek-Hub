@@ -34,7 +34,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepS
 
 ## Executor compatibility
 
-- Works on PC and mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar).
+- Works on PC and mobile executors (Delta, Arceus X, Codex, Fluxus, Hydrogen, Synapse, Wave, Solara, Xeno and similar): HTTP fallbacks (HttpGet/HttpGetAsync/request/http_request/http.request/syn.request), file API fallbacks (writefile/readfile, write_file/read_file), GUI parent PlayerGui -> gethui -> CoreGui with syn.protect_gui/protect_gui, loadstring with load fallback in the loader.
 - Mobile startup: no GC scanning on load, waits for game remotes even on slow phones, skips file-based icon extraction on touch devices (uses built-in glyphs), and falls back to CoreGui/gethui if PlayerGui is unavailable.
 - If startup fails, an on-screen error window shows the exact Lua error so it can be reported.
 - File APIs are optional: config saving uses `writefile`/`readfile` when present and works without them.
