@@ -5385,16 +5385,16 @@ local function buildGUI()
 	local function layoutSize(vp)
 		local c = touchOnly or vp.X < 700 or vp.Y < 480
 		if c then
-			return math.clamp(math.min(vp.X - 16, 640), 300, 640), math.clamp(vp.Y - 16, 240, 520)
+			return math.clamp(math.min(vp.X - 24, 400), 280, 400), math.clamp(vp.Y - 88, 200, 300)
 		end
 		return math.clamp(vp.X - 48, 300, 760), math.clamp(vp.Y - 80, 240, 580)
 	end
 	local w, h = layoutSize(viewport)
 	local railW = compact and 0 or 186
-	local headerH = compact and 44 or 56
-	local statsH = compact and 46 or 62
-	local tabBarH = compact and 40 or 0
-	local rowPad = compact and 12 or 20
+	local headerH = compact and 34 or 56
+	local statsH = compact and 34 or 62
+	local tabBarH = compact and 28 or 0
+	local rowPad = compact and 8 or 20
 
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "DeepSeekHub"
@@ -5408,7 +5408,10 @@ local function buildGUI()
 	local host = Instance.new("Frame")
 	host.Name = "Host"
 	host.Size = UDim2.new(0, w, 0, h)
-	host.Position = UDim2.new(0, math.max(0, (viewport.X - w) / 2), 0, math.max(0, (viewport.Y - h) / 2))
+	local hostX = math.max(0, (viewport.X - w) / 2)
+	local hostY = math.max(touchOnly and 84 or 0, (viewport.Y - h) / 2)
+	if hostY + h > viewport.Y - 8 then hostY = math.max(0, viewport.Y - h - 8) end
+	host.Position = UDim2.new(0, hostX, 0, hostY)
 	host.BackgroundTransparency = 1
 	host.Parent = screenGui
 
@@ -5607,17 +5610,17 @@ local function buildGUI()
 	header.ZIndex = 8
 	header.Parent = mainCol
 
-	local titleX = compact and 68 or 48
+	local titleX = compact and 58 or 48
 	local pageTitle = Instance.new("TextLabel")
 	pageTitle.Text = "Automation"
 	pageTitle.TextColor3 = DSHGui.Theme.text
 	pageTitle.Font = DSHGui.FONTS.bold
-	pageTitle.TextSize = compact and 15 or 18
+	pageTitle.TextSize = compact and 12 or 18
 	pageTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pageTitle.TextTruncate = Enum.TextTruncate.AtEnd
 	pageTitle.BackgroundTransparency = 1
 	pageTitle.Position = UDim2.new(0, titleX, 0, compact and 3 or 8)
-	pageTitle.Size = UDim2.new(1, -(titleX + (compact and 92 or 130)), 0, compact and 20 or 22)
+	pageTitle.Size = UDim2.new(1, -(titleX + (compact and 82 or 130)), 0, compact and 16 or 22)
 	pageTitle.ZIndex = 9
 	pageTitle.Parent = header
 
@@ -5625,19 +5628,19 @@ local function buildGUI()
 	pageDesc.Text = "Presets and modules"
 	pageDesc.TextColor3 = DSHGui.Theme.subtext
 	pageDesc.Font = DSHGui.FONTS.reg
-	pageDesc.TextSize = compact and 10 or 11
+	pageDesc.TextSize = compact and 8 or 11
 	pageDesc.TextXAlignment = Enum.TextXAlignment.Left
 	pageDesc.TextTruncate = Enum.TextTruncate.AtEnd
 	pageDesc.BackgroundTransparency = 1
-	pageDesc.Position = UDim2.new(0, titleX, 0, compact and 22 or 31)
-	pageDesc.Size = UDim2.new(1, -(titleX + (compact and 92 or 130)), 0, 14)
+	pageDesc.Position = UDim2.new(0, titleX, 0, compact and 18 or 31)
+	pageDesc.Size = UDim2.new(1, -(titleX + (compact and 82 or 130)), 0, 11)
 	pageDesc.ZIndex = 9
 	pageDesc.Parent = header
 
 	local dragHandle = Instance.new("Frame")
 	dragHandle.Name = "DragHandle"
-	dragHandle.Size = UDim2.new(0, compact and 26 or 24, 0, 32)
-	dragHandle.Position = UDim2.new(0, compact and 8 or 14, 0, compact and 6 or 10)
+	dragHandle.Size = UDim2.new(0, compact and 22 or 24, 0, compact and 26 or 32)
+	dragHandle.Position = UDim2.new(0, compact and 6 or 14, 0, compact and 4 or 10)
 	dragHandle.BackgroundColor3 = DSHGui.Theme.card
 	dragHandle.BackgroundTransparency = 0.45
 	dragHandle.ZIndex = 9
@@ -5647,7 +5650,7 @@ local function buildGUI()
 	grip.Text = "\u{2261}"
 	grip.TextColor3 = DSHGui.Theme.subtext
 	grip.Font = DSHGui.FONTS.bold
-	grip.TextSize = compact and 16 or 15
+	grip.TextSize = compact and 13 or 15
 	grip.BackgroundTransparency = 1
 	grip.Size = UDim2.new(1, 0, 1, 0)
 	grip.ZIndex = 10
@@ -5655,8 +5658,8 @@ local function buildGUI()
 
 	if compact then
 		local logoMini = Instance.new("Frame")
-		logoMini.Size = UDim2.new(0, 24, 0, 24)
-		logoMini.Position = UDim2.new(0, 38, 0, 10)
+		logoMini.Size = UDim2.new(0, 20, 0, 20)
+		logoMini.Position = UDim2.new(0, 32, 0, 7)
 		logoMini.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 		logoMini.BorderSizePixel = 0
 		logoMini.ZIndex = 9
@@ -5667,14 +5670,14 @@ local function buildGUI()
 		logoMiniText.Text = "DS"
 		logoMiniText.TextColor3 = Color3.fromRGB(255, 255, 255)
 		logoMiniText.Font = Enum.Font.GothamBlack
-		logoMiniText.TextSize = 10
+		logoMiniText.TextSize = 8
 		logoMiniText.BackgroundTransparency = 1
 		logoMiniText.Size = UDim2.new(1, 0, 1, 0)
 		logoMiniText.ZIndex = 10
 		logoMiniText.Parent = logoMini
 	end
 
-	local btnSize = compact and 34 or 30
+	local btnSize = compact and 26 or 30
 	local function windowBtn(iconName, hoverColor, posX)
 		local b = Instance.new("TextButton")
 		b.Text = ""
@@ -5682,12 +5685,12 @@ local function buildGUI()
 		b.BackgroundColor3 = DSHGui.Theme.card
 		b.BackgroundTransparency = 0.35
 		b.Size = UDim2.new(0, btnSize, 0, btnSize)
-		b.Position = UDim2.new(1, posX, 0, compact and 5 or 13)
+		b.Position = UDim2.new(1, posX, 0, compact and 4 or 13)
 		b.ZIndex = 9
 		b.Parent = header
 		DSHGui.makeCorner(b, 9)
-		local icon = DSHGui.makeIcon(b, iconName, compact and 14 or 16, DSHGui.Theme.subtext, 10)
-		icon.Position = UDim2.new(0.5, -(compact and 7 or 8), 0.5, -(compact and 7 or 8))
+		local icon = DSHGui.makeIcon(b, iconName, compact and 10 or 16, DSHGui.Theme.subtext, 10)
+		icon.Position = UDim2.new(0.5, -(compact and 5 or 8), 0.5, -(compact and 5 or 8))
 		b.MouseEnter:Connect(function()
 			b.BackgroundColor3 = hoverColor
 			b.BackgroundTransparency = 0.15
@@ -5700,8 +5703,8 @@ local function buildGUI()
 		end)
 		return b
 	end
-	local minBtn = windowBtn("minus", DSHGui.Theme.cardHover, compact and -82 or -72)
-	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), compact and -44 or -38)
+	local minBtn = windowBtn("minus", DSHGui.Theme.cardHover, compact and -62 or -72)
+	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), compact and -32 or -38)
 
 	-- Live stats strip
 	local statsBar = Instance.new("Frame")
@@ -5714,7 +5717,7 @@ local function buildGUI()
 
 	local statsList = Instance.new("UIListLayout")
 	statsList.FillDirection = Enum.FillDirection.Horizontal
-	statsList.Padding = UDim.new(0, 8)
+	statsList.Padding = UDim.new(0, compact and 5 or 8)
 	statsList.SortOrder = Enum.SortOrder.LayoutOrder
 	statsList.VerticalAlignment = Enum.VerticalAlignment.Top
 	statsList.Parent = statsBar
@@ -5723,7 +5726,7 @@ local function buildGUI()
 	statsPad.PaddingLeft = UDim.new(0, rowPad)
 	statsPad.PaddingRight = UDim.new(0, rowPad)
 	statsPad.PaddingTop = UDim.new(0, 0)
-	statsPad.PaddingBottom = UDim.new(0, compact and 4 or 8)
+	statsPad.PaddingBottom = UDim.new(0, compact and 2 or 8)
 	statsPad.Parent = statsBar
 
 	local statDefs = {
@@ -5753,18 +5756,18 @@ local function buildGUI()
 			DSHGui.makeCorner(tile, 12)
 			DSHGui.makeStroke(tile, DSHGui.Theme.borderSoft, 1, 0.25)
 
-			local icon = DSHGui.makeIcon(tile, def.icon, compact and 12 or 15, def.color, 10)
-			icon.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 7 or 11)
+			local icon = DSHGui.makeIcon(tile, def.icon, compact and 10 or 15, def.color, 10)
+			icon.Position = UDim2.new(0, compact and 6 or 12, 0, compact and 4 or 11)
 
 			local l = Instance.new("TextLabel")
 			l.Text = def.label
 			l.TextColor3 = DSHGui.Theme.muted
 			l.Font = DSHGui.FONTS.semi
-			l.TextSize = compact and 8 or 9
+			l.TextSize = compact and 7 or 9
 			l.TextXAlignment = Enum.TextXAlignment.Left
 			l.BackgroundTransparency = 1
-			l.Position = UDim2.new(0, compact and 24 or 34, 0, compact and 6 or 11)
-			l.Size = UDim2.new(1, compact and -28 or -42, 0, 12)
+			l.Position = UDim2.new(0, compact and 18 or 34, 0, compact and 4 or 11)
+			l.Size = UDim2.new(1, compact and -22 or -42, 0, compact and 10 or 12)
 			l.ZIndex = 10
 			l.Parent = tile
 
@@ -5772,12 +5775,12 @@ local function buildGUI()
 			v.Text = "—"
 			v.TextColor3 = DSHGui.Theme.text
 			v.Font = DSHGui.FONTS.bold
-			v.TextSize = compact and 14 or 17
+			v.TextSize = compact and 11 or 17
 			v.TextXAlignment = Enum.TextXAlignment.Left
 			v.TextTruncate = Enum.TextTruncate.AtEnd
 			v.BackgroundTransparency = 1
-			v.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 20 or 26)
-			v.Size = UDim2.new(1, compact and -14 or -20, 0, compact and 18 or 22)
+			v.Position = UDim2.new(0, compact and 6 or 12, 0, compact and 15 or 26)
+			v.Size = UDim2.new(1, compact and -10 or -20, 0, compact and 14 or 22)
 			v.ZIndex = 10
 			v.Parent = tile
 			DSHState.guiRefs[def.key] = v
@@ -5801,13 +5804,13 @@ local function buildGUI()
 		compactTabBar.Parent = mainCol
 		local tbLayout = Instance.new("UIListLayout")
 		tbLayout.FillDirection = Enum.FillDirection.Horizontal
-		tbLayout.Padding = UDim.new(0, 4)
+		tbLayout.Padding = UDim.new(0, compact and 3 or 4)
 		tbLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		tbLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 		tbLayout.Parent = compactTabBar
 		local tbPad = Instance.new("UIPadding")
-		tbPad.PaddingLeft = UDim.new(0, 8)
-		tbPad.PaddingRight = UDim.new(0, 8)
+		tbPad.PaddingLeft = UDim.new(0, compact and 5 or 8)
+		tbPad.PaddingRight = UDim.new(0, compact and 5 or 8)
 		tbPad.Parent = compactTabBar
 	end
 
@@ -5849,14 +5852,14 @@ local function buildGUI()
 		sf.ZIndex = 9
 		sf.Parent = content
 		local layout = Instance.new("UIListLayout")
-		layout.Padding = UDim.new(0, compact and 8 or 10)
+		layout.Padding = UDim.new(0, compact and 5 or 10)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = sf
 		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, compact and 10 or 14)
-		pad.PaddingBottom = UDim.new(0, compact and 14 or 20)
-		pad.PaddingLeft = UDim.new(0, compact and 12 or 20)
-		pad.PaddingRight = UDim.new(0, compact and 12 or 20)
+		pad.PaddingTop = UDim.new(0, compact and 6 or 14)
+		pad.PaddingBottom = UDim.new(0, compact and 8 or 20)
+		pad.PaddingLeft = UDim.new(0, compact and 8 or 20)
+		pad.PaddingRight = UDim.new(0, compact and 8 or 20)
 		pad.Parent = sf
 		tabFrames[name] = sf
 		return sf
@@ -5880,7 +5883,7 @@ local function buildGUI()
 	for i, tab in ipairs(tabs) do
 		local btn = Instance.new("TextButton")
 		btn.Name = tab.name
-		btn.Size = compact and UDim2.new(0, 86, 0, 32) or UDim2.new(1, 0, 0, 40)
+		btn.Size = compact and UDim2.new(0, 72, 0, 26) or UDim2.new(1, 0, 0, 40)
 		btn.BackgroundColor3 = DSHGui.Theme.cardHover
 		btn.BackgroundTransparency = 1
 		btn.AutoButtonColor = false
@@ -5888,11 +5891,11 @@ local function buildGUI()
 		btn.LayoutOrder = i
 		btn.ZIndex = 9
 		btn.Parent = tabBtnParent
-		DSHGui.makeCorner(btn, 10)
+		DSHGui.makeCorner(btn, compact and 7 or 10)
 
 		local bar = Instance.new("Frame")
-		bar.Size = UDim2.new(0, 3, 0, 18)
-		bar.Position = compact and UDim2.new(0.5, -1.5, 1, -3) or UDim2.new(0, -1, 0.5, -9)
+		bar.Size = UDim2.new(0, 3, 0, compact and 12 or 18)
+		bar.Position = compact and UDim2.new(0.5, -1.5, 1, -2) or UDim2.new(0, -1, 0.5, -9)
 		bar.BackgroundColor3 = DSHGui.Theme.accent
 		bar.BorderSizePixel = 0
 		bar.Visible = false
@@ -5900,19 +5903,19 @@ local function buildGUI()
 		bar.Parent = btn
 		DSHGui.makeCorner(bar, 2)
 
-		local icon = DSHGui.makeIcon(btn, tab.icon, compact and 14 or 18, DSHGui.Theme.subtext, 10)
-		icon.Position = compact and UDim2.new(0, 8, 0.5, -7) or UDim2.new(0, 11, 0.5, -9)
+		local icon = DSHGui.makeIcon(btn, tab.icon, compact and 11 or 18, DSHGui.Theme.subtext, 10)
+		icon.Position = compact and UDim2.new(0, 6, 0.5, -5) or UDim2.new(0, 11, 0.5, -9)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = compact and tab.name or tab.label
 		lbl.TextColor3 = DSHGui.Theme.subtext
 		lbl.Font = DSHGui.FONTS.med
-		lbl.TextSize = compact and 10 or 13
+		lbl.TextSize = compact and 9 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = compact and UDim2.new(0, 25, 0, 0) or UDim2.new(0, 38, 0, 0)
-		lbl.Size = compact and UDim2.new(1, -28, 1, 0) or UDim2.new(1, -46, 1, 0)
+		lbl.Position = compact and UDim2.new(0, 20, 0, 0) or UDim2.new(0, 38, 0, 0)
+		lbl.Size = compact and UDim2.new(1, -22, 1, 0) or UDim2.new(1, -46, 1, 0)
 		lbl.Visible = true
 		lbl.ZIndex = 10
 		lbl.Parent = btn
@@ -5950,7 +5953,7 @@ local function buildGUI()
 	-- ========================================================================
 	local function makeSection(parent, titleText, order)
 		local frame = Instance.new("Frame")
-		frame.Size = UDim2.new(1, 0, 0, compact and 22 or 26)
+		frame.Size = UDim2.new(1, 0, 0, compact and 18 or 26)
 		frame.BackgroundTransparency = 1
 		frame.LayoutOrder = order
 		frame.ZIndex = 10
@@ -5959,7 +5962,7 @@ local function buildGUI()
 		lbl.Text = string.upper(titleText)
 		lbl.TextColor3 = DSHGui.Theme.muted
 		lbl.Font = DSHGui.FONTS.semi
-		lbl.TextSize = compact and 9 or 10
+		lbl.TextSize = compact and 8 or 10
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.BackgroundTransparency = 1
 		lbl.Position = UDim2.new(0, 0, 0, 0)
@@ -5980,7 +5983,7 @@ local function buildGUI()
 		local row = Instance.new("TextButton")
 		row.Text = ""
 		row.AutoButtonColor = false
-		row.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
+		row.Size = UDim2.new(1, 0, 0, compact and 30 or 42)
 		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
@@ -5993,17 +5996,17 @@ local function buildGUI()
 		lbl.Text = labelText
 		lbl.TextColor3 = DSHGui.Theme.text
 		lbl.Font = DSHGui.FONTS.med
-		lbl.TextSize = compact and 11 or 12
+		lbl.TextSize = compact and 10 or 12
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, compact and 10 or 12, 0, 0)
-		lbl.Size = UDim2.new(1, compact and -52 or -64, 1, 0)
+		lbl.Position = UDim2.new(0, compact and 8 or 12, 0, 0)
+		lbl.Size = UDim2.new(1, compact and -44 or -64, 1, 0)
 		lbl.ZIndex = 11
 		lbl.Parent = row
 
-		local swW, swH = compact and 34 or 38, compact and 20 or 22
-		local knobSize = compact and 14 or 16
+		local swW, swH = compact and 28 or 38, compact and 16 or 22
+		local knobSize = compact and 12 or 16
 		local sw = Instance.new("Frame")
 		sw.Size = UDim2.new(0, swW, 0, swH)
 		sw.Position = UDim2.new(1, -(swW + 10), 0.5, -swH / 2)
@@ -6059,7 +6062,7 @@ local function buildGUI()
 
 	local function makeSlider(parent, labelText, minV, maxV, step, getter, setter, order, fmt)
 		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, 0, 0, compact and 46 or 60)
+		row.Size = UDim2.new(1, 0, 0, compact and 38 or 60)
 		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
@@ -6072,29 +6075,29 @@ local function buildGUI()
 		lbl.Text = labelText
 		lbl.TextColor3 = DSHGui.Theme.text
 		lbl.Font = DSHGui.FONTS.med
-		lbl.TextSize = compact and 12 or 13
+		lbl.TextSize = compact and 10 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 6 or 10)
-		lbl.Size = UDim2.new(1, compact and -92 or -110, 0, compact and 16 or 18)
+		lbl.Position = UDim2.new(0, compact and 10 or 14, 0, compact and 4 or 10)
+		lbl.Size = UDim2.new(1, compact and -76 or -110, 0, compact and 14 or 18)
 		lbl.ZIndex = 11
 		lbl.Parent = row
 
 		local val = Instance.new("TextLabel")
 		val.TextColor3 = DSHGui.Theme.accent2
 		val.Font = DSHGui.FONTS.semi
-		val.TextSize = compact and 11 or 12
+		val.TextSize = compact and 9 or 12
 		val.TextXAlignment = Enum.TextXAlignment.Right
 		val.BackgroundTransparency = 1
-		val.Position = UDim2.new(1, compact and -84 or -104, 0, compact and 6 or 10)
-		val.Size = UDim2.new(0, compact and 72 or 90, 0, compact and 16 or 18)
+		val.Position = UDim2.new(1, compact and -68 or -104, 0, compact and 4 or 10)
+		val.Size = UDim2.new(0, compact and 60 or 90, 0, compact and 14 or 18)
 		val.ZIndex = 11
 		val.Parent = row
 
 		local track = Instance.new("Frame")
-		track.Size = UDim2.new(1, compact and -24 or -28, 0, 5)
-		track.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 31 or 40)
+		track.Size = UDim2.new(1, compact and -20 or -28, 0, compact and 4 or 5)
+		track.Position = UDim2.new(0, compact and 10 or 14, 0, compact and 25 or 40)
 		track.BackgroundColor3 = DSHGui.Theme.track
 		track.BorderSizePixel = 0
 		track.ZIndex = 11
@@ -6140,8 +6143,8 @@ local function buildGUI()
 		hit.AutoButtonColor = false
 		hit.BackgroundTransparency = 1
 		hit.BorderSizePixel = 0
-		hit.Position = UDim2.new(0, 0, 0, compact and 16 or 26)
-		hit.Size = UDim2.new(1, 0, 0, compact and 30 or 34)
+		hit.Position = UDim2.new(0, 0, 0, compact and 14 or 26)
+		hit.Size = UDim2.new(1, 0, 0, compact and 24 or 34)
 		hit.ZIndex = 14
 		hit.Parent = row
 
@@ -6192,7 +6195,7 @@ local function buildGUI()
 	local function makeSelector(parent, labelText, optionsGetter, getter, setter, order)
 		local row = Instance.new("TextButton")
 		row.Text = ""
-		row.Size = UDim2.new(1, 0, 0, compact and 50 or 60)
+		row.Size = UDim2.new(1, 0, 0, compact and 40 or 60)
 		row.BackgroundColor3 = DSHGui.Theme.card
 		row.BackgroundTransparency = 0.1
 		row.AutoButtonColor = false
@@ -6210,17 +6213,17 @@ local function buildGUI()
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.TextSize = compact and 12 or 13
-		lbl.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 5 or 8)
-		lbl.Size = UDim2.new(1, -28, 0, 18)
+		lbl.TextSize = compact and 10 or 13
+		lbl.Position = UDim2.new(0, compact and 10 or 14, 0, compact and 4 or 8)
+		lbl.Size = UDim2.new(1, -24, 0, compact and 14 or 18)
 		lbl.ZIndex = 11
 		lbl.Parent = row
 
 		local box = Instance.new("Frame")
 		box.BackgroundColor3 = DSHGui.Theme.track
 		box.BorderSizePixel = 0
-		box.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 24 or 31)
-		box.Size = UDim2.new(1, compact and -24 or -28, 0, 22)
+		box.Position = UDim2.new(0, compact and 10 or 14, 0, compact and 18 or 31)
+		box.Size = UDim2.new(1, compact and -20 or -28, 0, compact and 18 or 22)
 		box.ZIndex = 11
 		box.Parent = row
 		DSHGui.makeCorner(box, 7)
@@ -6228,12 +6231,12 @@ local function buildGUI()
 		local val = Instance.new("TextLabel")
 		val.TextColor3 = DSHGui.Theme.accent2
 		val.Font = DSHGui.FONTS.semi
-		val.TextSize = 13
+		val.TextSize = compact and 11 or 13
 		val.TextXAlignment = Enum.TextXAlignment.Left
 		val.TextTruncate = Enum.TextTruncate.AtEnd
 		val.BackgroundTransparency = 1
-		val.Position = UDim2.new(0, 10, 0, 0)
-		val.Size = UDim2.new(1, -32, 1, 0)
+		val.Position = UDim2.new(0, compact and 8 or 10, 0, 0)
+		val.Size = UDim2.new(1, compact and -26 or -32, 1, 0)
 		val.ZIndex = 12
 		val.Parent = box
 
@@ -6241,11 +6244,11 @@ local function buildGUI()
 		chevron.Text = "▾"
 		chevron.TextColor3 = DSHGui.Theme.subtext
 		chevron.Font = DSHGui.FONTS.bold
-		chevron.TextSize = 13
+		chevron.TextSize = compact and 11 or 13
 		chevron.TextXAlignment = Enum.TextXAlignment.Center
 		chevron.BackgroundTransparency = 1
-		chevron.Position = UDim2.new(1, -24, 0, 0)
-		chevron.Size = UDim2.new(0, 18, 1, 0)
+		chevron.Position = UDim2.new(1, compact and -20 or -24, 0, 0)
+		chevron.Size = UDim2.new(0, compact and 16 or 18, 1, 0)
 		chevron.ZIndex = 12
 		chevron.Parent = box
 
@@ -6284,9 +6287,9 @@ local function buildGUI()
 				card.Active = true
 				card.AnchorPoint = Vector2.new(0.5, 0.5)
 				card.Position = UDim2.new(0.5, 0, 0.5, 0)
-				local cw = compact and math.max(240, viewport.X - 20) or 420
-				local ch = compact and math.max(220, viewport.Y - 24) or 460
-				card.Size = UDim2.new(0, math.min(cw, 420), 0, math.min(ch, 460))
+				local cw = compact and math.max(220, math.min(viewport.X - 24, 360)) or 420
+				local ch = compact and math.max(200, math.min(viewport.Y - 110, 340)) or 460
+				card.Size = UDim2.new(0, math.min(cw, compact and 360 or 420), 0, math.min(ch, compact and 340 or 460))
 				if compact then
 					card.AnchorPoint = Vector2.new(0.5, 0)
 					card.Position = UDim2.new(0.5, 0, 0, 10)
@@ -6302,25 +6305,25 @@ local function buildGUI()
 				local title = Instance.new("TextLabel")
 				title.Text = labelText
 				title.Font = DSHGui.FONTS.bold
-				title.TextSize = 15
+				title.TextSize = compact and 13 or 15
 				title.TextColor3 = DSHGui.Theme.text
 				title.TextXAlignment = Enum.TextXAlignment.Left
 				title.BackgroundTransparency = 1
-				title.Position = UDim2.new(0, 16, 0, 12)
-				title.Size = UDim2.new(1, -64, 0, 20)
+				title.Position = UDim2.new(0, compact and 12 or 16, 0, compact and 8 or 12)
+				title.Size = UDim2.new(1, -64, 0, compact and 18 or 20)
 				title.ZIndex = 202
 				title.Parent = card
 
 				local closeB = Instance.new("TextButton")
 				closeB.Text = "×"
 				closeB.Font = DSHGui.FONTS.bold
-				closeB.TextSize = 18
+				closeB.TextSize = compact and 15 or 18
 				closeB.TextColor3 = DSHGui.Theme.subtext
 				closeB.BackgroundColor3 = DSHGui.Theme.card
 				closeB.BorderSizePixel = 0
 				closeB.AutoButtonColor = false
-				closeB.Position = UDim2.new(1, -42, 0, 10)
-				closeB.Size = UDim2.new(0, 30, 0, 30)
+				closeB.Position = UDim2.new(1, compact and -34 or -42, 0, compact and 6 or 10)
+				closeB.Size = UDim2.new(0, compact and 26 or 30, 0, compact and 26 or 30)
 				closeB.ZIndex = 203
 				closeB.Parent = card
 				DSHGui.makeCorner(closeB, 8)
@@ -6331,14 +6334,14 @@ local function buildGUI()
 				searchBox.PlaceholderText = "Search country..."
 				searchBox.ClearTextOnFocus = false
 				searchBox.Font = DSHGui.FONTS.reg
-				searchBox.TextSize = 13
+				searchBox.TextSize = compact and 11 or 13
 				searchBox.TextColor3 = DSHGui.Theme.text
 				searchBox.PlaceholderColor3 = DSHGui.Theme.muted
 				searchBox.TextXAlignment = Enum.TextXAlignment.Left
 				searchBox.BackgroundColor3 = DSHGui.Theme.track
 				searchBox.BorderSizePixel = 0
-				searchBox.Position = UDim2.new(0, 16, 0, 44)
-				searchBox.Size = UDim2.new(1, -32, 0, 32)
+				searchBox.Position = UDim2.new(0, compact and 12 or 16, 0, compact and 38 or 44)
+				searchBox.Size = UDim2.new(1, compact and -24 or -32, 0, compact and 26 or 32)
 				searchBox.ZIndex = 203
 				searchBox.Parent = card
 				DSHGui.makeCorner(searchBox, 8)
@@ -6348,8 +6351,8 @@ local function buildGUI()
 				pad.Parent = searchBox
 
 				local list = Instance.new("ScrollingFrame")
-				list.Position = UDim2.new(0, 16, 0, 86)
-				list.Size = UDim2.new(1, -32, 1, -102)
+				list.Position = UDim2.new(0, compact and 12 or 16, 0, compact and 70 or 86)
+				list.Size = UDim2.new(1, compact and -24 or -32, 1, compact and -82 or -102)
 				list.BackgroundTransparency = 1
 				list.BorderSizePixel = 0
 				list.ScrollBarThickness = 4
@@ -6359,7 +6362,7 @@ local function buildGUI()
 				list.ZIndex = 203
 				list.Parent = card
 				local ll = Instance.new("UIListLayout")
-				ll.Padding = UDim.new(0, 6)
+				ll.Padding = UDim.new(0, compact and 4 or 6)
 				ll.SortOrder = Enum.SortOrder.LayoutOrder
 				ll.Parent = list
 
@@ -6380,7 +6383,7 @@ local function buildGUI()
 							local rb = Instance.new("TextButton")
 							rb.Text = ""
 							rb.LayoutOrder = idx
-							rb.Size = UDim2.new(1, -8, 0, 36)
+							rb.Size = UDim2.new(1, -8, 0, compact and 30 or 36)
 							rb.BackgroundColor3 = selected and DSHGui.Theme.navActive or DSHGui.Theme.card
 							rb.BackgroundTransparency = 0.08
 							rb.AutoButtonColor = false
@@ -6390,7 +6393,7 @@ local function buildGUI()
 							local rl = Instance.new("TextLabel")
 							rl.Text = name
 							rl.Font = selected and DSHGui.FONTS.semi or DSHGui.FONTS.med
-							rl.TextSize = 13
+							rl.TextSize = compact and 11 or 13
 							rl.TextColor3 = selected and DSHGui.Theme.accent2 or DSHGui.Theme.text
 							rl.TextXAlignment = Enum.TextXAlignment.Left
 							rl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -6452,7 +6455,7 @@ local function buildGUI()
 	local function makeButton(parent, labelText, iconName, primary, onClick, order)
 		local b = Instance.new("TextButton")
 		b.Text = ""
-		b.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
+		b.Size = UDim2.new(1, 0, 0, compact and 30 or 42)
 		b.LayoutOrder = order
 		b.BackgroundColor3 = primary and Color3.fromRGB(255, 255, 255) or DSHGui.Theme.card
 		b.BackgroundTransparency = 0.08
@@ -6463,20 +6466,20 @@ local function buildGUI()
 		local st = DSHGui.makeStroke(b, primary and DSHGui.Theme.accent or DSHGui.Theme.borderSoft, 1, 0.2)
 		if primary then DSHGui.makeGradient(b, DSHGui.Theme.accent, DSHGui.Theme.violet, 20) end
 
-		local iconSize = compact and 14 or 16
+		local iconSize = compact and 11 or 16
 		local icon = DSHGui.makeIcon(b, iconName, iconSize, primary and Color3.fromRGB(255, 255, 255) or DSHGui.Theme.subtext, 12)
-		icon.Position = UDim2.new(0, compact and 12 or 14, 0.5, -iconSize / 2)
+		icon.Position = UDim2.new(0, compact and 8 or 14, 0.5, -iconSize / 2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = DSHGui.Theme.text
 		lbl.Font = DSHGui.FONTS.semi
-		lbl.TextSize = compact and 12 or 13
+		lbl.TextSize = compact and 10 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, compact and 36 or 40, 0, 0)
-		lbl.Size = UDim2.new(1, compact and -46 or -52, 1, 0)
+		lbl.Position = UDim2.new(0, compact and 24 or 40, 0, 0)
+		lbl.Size = UDim2.new(1, compact and -30 or -52, 1, 0)
 		lbl.ZIndex = 12
 		lbl.Parent = b
 
@@ -6512,42 +6515,42 @@ local function buildGUI()
 		DSHGui.makeCorner(card, 12)
 		DSHGui.makeStroke(card, DSHGui.Theme.borderSoft, 1, 0.2)
 		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, compact and 10 or 14)
-		pad.PaddingBottom = UDim.new(0, compact and 10 or 14)
-		pad.PaddingLeft = UDim.new(0, compact and 10 or 14)
-		pad.PaddingRight = UDim.new(0, compact and 10 or 14)
+		pad.PaddingTop = UDim.new(0, compact and 6 or 14)
+		pad.PaddingBottom = UDim.new(0, compact and 6 or 14)
+		pad.PaddingLeft = UDim.new(0, compact and 6 or 14)
+		pad.PaddingRight = UDim.new(0, compact and 6 or 14)
 		pad.Parent = card
 		local layout = Instance.new("UIListLayout")
-		layout.Padding = UDim.new(0, compact and 6 or 8)
+		layout.Padding = UDim.new(0, compact and 4 or 8)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = card
 
 		local head = Instance.new("Frame")
-		head.Size = UDim2.new(1, 0, 0, 20)
+		head.Size = UDim2.new(1, 0, 0, compact and 16 or 20)
 		head.BackgroundTransparency = 1
 		head.LayoutOrder = 1
 		head.ZIndex = 11
 		head.Parent = card
 
-		local icon = DSHGui.makeIcon(head, iconName, 16, DSHGui.Theme.accent2, 12)
-		icon.Position = UDim2.new(0, 0, 0.5, -8)
+		local icon = DSHGui.makeIcon(head, iconName, compact and 13 or 16, DSHGui.Theme.accent2, 12)
+		icon.Position = UDim2.new(0, 0, 0.5, compact and -6.5 or -8)
 
 		local t = Instance.new("TextLabel")
 		t.Text = titleText
 		t.Font = DSHGui.FONTS.semi
-		t.TextSize = compact and 12 or 13
+		t.TextSize = compact and 10 or 13
 		t.TextColor3 = DSHGui.Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
-		t.Position = UDim2.new(0, 24, 0, 0)
-		t.Size = UDim2.new(1, -24, 1, 0)
+		t.Position = UDim2.new(0, compact and 20 or 24, 0, 0)
+		t.Size = UDim2.new(1, compact and -20 or -24, 1, 0)
 		t.ZIndex = 12
 		t.Parent = head
 
 		local bodyLbl = Instance.new("TextLabel")
 		bodyLbl.Text = bodyText
 		bodyLbl.Font = DSHGui.FONTS.reg
-		bodyLbl.TextSize = compact and 11 or 12
+		bodyLbl.TextSize = compact and 9 or 12
 		bodyLbl.TextColor3 = DSHGui.Theme.subtext
 		bodyLbl.TextWrapped = true
 		bodyLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -6576,8 +6579,8 @@ local function buildGUI()
 		{ name = "Money",      title = "Money",      desc = "Economy first",    icon = "coins" },
 		{ name = "Naval",      title = "Naval",      desc = "Fleet & landings", icon = "shield" },
 	}
-	local presetCols = (compact and viewport.X < 520) and 1 or 2
-	local presetH = compact and 48 or 56
+	local presetCols = compact and 1 or 2
+	local presetH = compact and 36 or 56
 	local presetRow = Instance.new("Frame")
 	presetRow.BackgroundTransparency = 1
 	presetRow.LayoutOrder = nextAuto()
@@ -6585,11 +6588,11 @@ local function buildGUI()
 	presetRow.Parent = autoTab
 	local presetLayout = Instance.new("UIGridLayout")
 	presetLayout.CellSize = UDim2.new(1 / presetCols, -8 * (presetCols - 1) / presetCols, 0, presetH)
-	presetLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+	presetLayout.CellPadding = UDim2.new(0, compact and 5 or 8, 0, compact and 5 or 8)
 	presetLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	presetLayout.Parent = presetRow
 	local presetRows = math.ceil(#presetDefs / presetCols)
-	presetRow.Size = UDim2.new(1, 0, 0, presetRows * presetH + (presetRows - 1) * 8)
+	presetRow.Size = UDim2.new(1, 0, 0, presetRows * presetH + (presetRows - 1) * (compact and 5 or 8))
 	for i, p in ipairs(presetDefs) do
 		local b = Instance.new("TextButton")
 		b.Text = ""
@@ -6599,36 +6602,36 @@ local function buildGUI()
 		b.AutoButtonColor = false
 		b.ZIndex = 11
 		b.Parent = presetRow
-		DSHGui.makeCorner(b, 12)
+		DSHGui.makeCorner(b, compact and 8 or 12)
 		local st = DSHGui.makeStroke(b, DSHGui.Theme.borderSoft, 1, 0.2)
 		local grad = DSHGui.makeGradient(b, DSHGui.Theme.accent, DSHGui.Theme.violet, 20)
 		grad.Enabled = false
 
-		local icon = DSHGui.makeIcon(b, p.icon, compact and 15 or 18, DSHGui.Theme.subtext, 12)
-		icon.Position = UDim2.new(0, compact and 10 or 12, 0, compact and 8 or 10)
+		local icon = DSHGui.makeIcon(b, p.icon, compact and 12 or 18, DSHGui.Theme.subtext, 12)
+		icon.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 5 or 10)
 
 		local t = Instance.new("TextLabel")
 		t.Text = p.title
 		t.Font = DSHGui.FONTS.bold
-		t.TextSize = compact and 11 or 13
+		t.TextSize = compact and 10 or 13
 		t.TextColor3 = DSHGui.Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
-		t.Position = UDim2.new(0, compact and 34 or 38, 0, compact and 5 or 7)
-		t.Size = UDim2.new(1, -46, 0, 16)
+		t.Position = UDim2.new(0, compact and 26 or 38, 0, compact and 4 or 7)
+		t.Size = UDim2.new(1, compact and -32 or -46, 0, compact and 14 or 16)
 		t.ZIndex = 12
 		t.Parent = b
 
 		local d = Instance.new("TextLabel")
 		d.Text = p.desc
 		d.Font = DSHGui.FONTS.reg
-		d.TextSize = compact and 9 or 10
+		d.TextSize = compact and 8 or 10
 		d.TextColor3 = DSHGui.Theme.muted
 		d.TextXAlignment = Enum.TextXAlignment.Left
 		d.TextTruncate = Enum.TextTruncate.AtEnd
 		d.BackgroundTransparency = 1
-		d.Position = UDim2.new(0, compact and 10 or 12, 0, compact and 26 or 31)
-		d.Size = UDim2.new(1, -20, 0, 14)
+		d.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 20 or 31)
+		d.Size = UDim2.new(1, -20, 0, compact and 12 or 14)
 		d.ZIndex = 12
 		d.Parent = b
 
@@ -6673,8 +6676,8 @@ local function buildGUI()
 	makeInfoCard(autoTab, "sliders-horizontal", "Editable presets", "Tap a preset to apply all of its settings at once. Each preset remembers your edits: change any slider or switch while it is active and the change is saved into that preset — tap the preset again and your customized version comes back. Reset preset edits in Config restores the defaults.", nextAuto())
 
 	makeSection(autoTab, "Modules", nextAuto())
-	local gridCols = (compact and viewport.X < 520) and 1 or 2
-	local toggleH = compact and 38 or 42
+	local gridCols = compact and 1 or 2
+	local toggleH = compact and 30 or 42
 	local toggleGrid = Instance.new("Frame")
 	toggleGrid.BackgroundTransparency = 1
 	toggleGrid.LayoutOrder = nextAuto()
@@ -6682,7 +6685,7 @@ local function buildGUI()
 	toggleGrid.Parent = autoTab
 	local gridLayout = Instance.new("UIGridLayout")
 	gridLayout.CellSize = UDim2.new(1 / gridCols, -8 * (gridCols - 1) / gridCols, 0, toggleH)
-	gridLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+	gridLayout.CellPadding = UDim2.new(0, compact and 5 or 8, 0, compact and 5 or 8)
 	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	gridLayout.Parent = toggleGrid
 	local toggleDefs = {
@@ -6865,8 +6868,8 @@ local function buildGUI()
 	-- Window controls: collapse into a draggable mini bar, expand, drag
 	-- (mouse + touch, clamped to the screen on any device)
 	-- ========================================================================
-	local PILL_W = math.clamp(viewport.X - 48, 190, 232)
-	local PILL_H = 48
+	local PILL_W = compact and math.clamp(viewport.X - 24, 150, 190) or math.clamp(viewport.X - 48, 190, 232)
+	local PILL_H = compact and 34 or 48
 	local pill = Instance.new("Frame")
 	pill.Name = "MiniBar"
 	pill.Active = true
@@ -6878,25 +6881,25 @@ local function buildGUI()
 	pill.Visible = false
 	pill.ZIndex = 50
 	pill.Parent = screenGui
-	DSHGui.makeCorner(pill, 14)
+	DSHGui.makeCorner(pill, compact and 10 or 14)
 	DSHGui.makeStroke(pill, DSHGui.Theme.border, 1, 0.1)
 	DSHGui.makeGradient(pill, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
 
 	local pillLogo = Instance.new("Frame")
-	pillLogo.Size = UDim2.new(0, 28, 0, 28)
-	pillLogo.Position = UDim2.new(0, 10, 0.5, -14)
+	pillLogo.Size = UDim2.new(0, compact and 22 or 28, 0, compact and 22 or 28)
+	pillLogo.Position = UDim2.new(0, compact and 6 or 10, 0.5, compact and -11 or -14)
 	pillLogo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	pillLogo.BorderSizePixel = 0
 	pillLogo.ZIndex = 51
 	pillLogo.Parent = pill
-	DSHGui.makeCorner(pillLogo, 8)
+	DSHGui.makeCorner(pillLogo, compact and 7 or 8)
 	DSHGui.makeGradient(pillLogo, DSHGui.Theme.accent, DSHGui.Theme.violet, 45)
 
 	local pillLogoText = Instance.new("TextLabel")
 	pillLogoText.Text = "DS"
 	pillLogoText.TextColor3 = Color3.fromRGB(255, 255, 255)
 	pillLogoText.Font = Enum.Font.GothamBlack
-	pillLogoText.TextSize = 12
+	pillLogoText.TextSize = compact and 9 or 12
 	pillLogoText.BackgroundTransparency = 1
 	pillLogoText.Size = UDim2.new(1, 0, 1, 0)
 	pillLogoText.ZIndex = 52
@@ -6906,33 +6909,33 @@ local function buildGUI()
 	pillTitle.Text = "DeepSeek Hub"
 	pillTitle.TextColor3 = DSHGui.Theme.text
 	pillTitle.Font = DSHGui.FONTS.bold
-	pillTitle.TextSize = 13
+	pillTitle.TextSize = compact and 11 or 13
 	pillTitle.TextXAlignment = Enum.TextXAlignment.Left
 	pillTitle.BackgroundTransparency = 1
-	pillTitle.Position = UDim2.new(0, 46, 0, 7)
-	pillTitle.Size = UDim2.new(1, -90, 0, 16)
+	pillTitle.Position = UDim2.new(0, compact and 34 or 46, 0, compact and 5 or 7)
+	pillTitle.Size = UDim2.new(1, compact and -64 or -90, 0, compact and 12 or 16)
 	pillTitle.ZIndex = 52
 	pillTitle.Parent = pill
 
 	local pillDot = Instance.new("Frame")
-	pillDot.Size = UDim2.new(0, 6, 0, 6)
-	pillDot.Position = UDim2.new(0, 47, 0, 31)
+	pillDot.Size = UDim2.new(0, compact and 5 or 6, 0, compact and 5 or 6)
+	pillDot.Position = UDim2.new(0, compact and 35 or 47, 0, compact and 20 or 31)
 	pillDot.BackgroundColor3 = DSHGui.Theme.success
 	pillDot.BorderSizePixel = 0
 	pillDot.ZIndex = 52
 	pillDot.Parent = pill
-	DSHGui.makeCorner(pillDot, 3)
+	DSHGui.makeCorner(pillDot, compact and 2.5 or 3)
 
 	local pillStatus = Instance.new("TextLabel")
 	pillStatus.Text = "Running"
 	pillStatus.TextColor3 = DSHGui.Theme.subtext
 	pillStatus.Font = DSHGui.FONTS.reg
-	pillStatus.TextSize = 10
+	pillStatus.TextSize = compact and 8 or 10
 	pillStatus.TextXAlignment = Enum.TextXAlignment.Left
 	pillStatus.TextTruncate = Enum.TextTruncate.AtEnd
 	pillStatus.BackgroundTransparency = 1
-	pillStatus.Position = UDim2.new(0, 57, 0, 25)
-	pillStatus.Size = UDim2.new(1, -100, 0, 14)
+	pillStatus.Position = UDim2.new(0, compact and 42 or 57, 0, compact and 17 or 25)
+	pillStatus.Size = UDim2.new(1, compact and -72 or -100, 0, compact and 10 or 14)
 	pillStatus.ZIndex = 52
 	pillStatus.Parent = pill
 	DSHState.guiRefs.pillStatus = pillStatus
@@ -6942,29 +6945,29 @@ local function buildGUI()
 	pillHint.Text = "▲"
 	pillHint.TextColor3 = DSHGui.Theme.subtext
 	pillHint.Font = Enum.Font.GothamBold
-	pillHint.TextSize = 10
+	pillHint.TextSize = compact and 8 or 10
 	pillHint.BackgroundTransparency = 1
-	pillHint.Position = UDim2.new(1, -56, 0.5, -8)
-	pillHint.Size = UDim2.new(0, 18, 0, 16)
+	pillHint.Position = UDim2.new(1, compact and -44 or -56, 0.5, compact and -6 or -8)
+	pillHint.Size = UDim2.new(0, compact and 14 or 18, 0, compact and 12 or 16)
 	pillHint.ZIndex = 52
 	pillHint.Parent = pill
 
 	local pillClose = Instance.new("TextButton")
 	pillClose.Text = ""
 	pillClose.AutoButtonColor = false
-	pillClose.Size = UDim2.new(0, compact and 34 or 28, 0, compact and 34 or 28)
-	pillClose.Position = UDim2.new(1, compact and -40 or -34, 0.5, compact and -17 or -14)
+	pillClose.Size = UDim2.new(0, compact and 24 or 28, 0, compact and 24 or 28)
+	pillClose.Position = UDim2.new(1, compact and -28 or -34, 0.5, compact and -12 or -14)
 	pillClose.BackgroundColor3 = DSHGui.Theme.card
 	pillClose.BackgroundTransparency = 0.4
 	pillClose.ZIndex = 53
 	pillClose.Parent = pill
-	DSHGui.makeCorner(pillClose, 9)
-	local pillCloseIcon = DSHGui.makeIcon(pillClose, "x", 13, DSHGui.Theme.subtext, 54)
-	pillCloseIcon.Position = UDim2.new(0.5, -6.5, 0.5, -6.5)
+	DSHGui.makeCorner(pillClose, compact and 7 or 9)
+	local pillCloseIcon = DSHGui.makeIcon(pillClose, "x", compact and 10 or 13, DSHGui.Theme.subtext, 54)
+	pillCloseIcon.Position = UDim2.new(0.5, compact and -5 or -6.5, 0.5, compact and -5 or -6.5)
 
 	local pillDrag = Instance.new("Frame")
 	pillDrag.Name = "DragArea"
-	pillDrag.Size = UDim2.new(1, compact and -42 or -38, 1, 0)
+	pillDrag.Size = UDim2.new(1, compact and -30 or -38, 1, 0)
 	pillDrag.BackgroundTransparency = 1
 	pillDrag.ZIndex = 55
 	pillDrag.Parent = pill
@@ -6973,8 +6976,11 @@ local function buildGUI()
 	local animToken = 0
 	local activeTween = nil
 	local function clampToViewport(x, y, hw, hh)
-		x = math.clamp(x, 0, math.max(0, viewport.X - hw))
-		y = math.clamp(y, 0, math.max(0, viewport.Y - hh))
+		local margin = touchOnly and 8 or 0
+		local top = touchOnly and 84 or 0
+		local bottom = touchOnly and 12 or 0
+		x = math.clamp(x, margin, math.max(margin, viewport.X - hw - margin))
+		y = math.clamp(y, top, math.max(top, viewport.Y - hh - bottom))
 		return x, y
 	end
 
@@ -6987,6 +6993,7 @@ local function buildGUI()
 		local openW, openH = w, h
 		if minimized then
 			local px, py = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, PILL_W, PILL_H)
+			if touchOnly and px + PILL_W > viewport.X - 56 then px = 8 end
 			pill.Position = UDim2.new(0, px, 0, py)
 			activeTween = TweenService:Create(host, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 				Size = UDim2.new(0, PILL_W, 0, PILL_H),
