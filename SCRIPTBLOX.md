@@ -48,7 +48,7 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **War reserve** — stronger neighbours mean a bigger reserve (20-55% of divisions) and more guard posts on their border; guards hold every front and coast
 - **Divisions move at any time** — march to staging posts on the target border or guard posts on other fronts, stop once in position
 - **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
-- **Diplomacy** — alliances (Accept Alliances toggle; requests from the war target ignored), peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
+- **Diplomacy** — respects your manual choices: never ends wars you started yourself and never re-allies countries you rejected or removed from allies (Allow blocked alliances in Config clears the list); Accept Alliances is off by default; justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
 - **War Target** — Diplomacy tab → "Attack country" → searchable list of countries on the map; justifies war, builds up, stages and attacks when ready
 - **Presets** — Classic, Normal, Aggressive, Money, Naval: one tap applies ready settings; every preset remembers your edits (Reset preset edits in Config)
 - **Full control** — toggle any module (Auto Army, Auto Navy, Auto Research, Accept Alliances, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research, ...) and tune every slider in the menu
