@@ -41,6 +41,8 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **Army** — recruitment, army groups, generals, smart division movement: attacks, captures tiles, re-routes mid-move, stages on the border before war
 - **Squad tactics** — divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities; stacked divisions each get orders
 - **Navy & landings** — builds ships, loads divisions onto transports, sails and lands on enemy coasts; warships hunt enemy fleets when stronger (1.15x power margin)
+- **Multi-beach landings** — loaded transports pick different enemy beaches: enemy cities and capitals first, then shores far from the beaches already chosen, so fleets no longer all land on one coast
+- **Airforce** — researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war (Air Share), and strikes enemy air regions with units, cities, capitals or transports near our coast — 70% of planes from up to two airfields per strike, nukes on Bomber II
 - **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
 - **Diplomacy** — alliances, peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
 - **War Target** — Diplomacy tab → "Attack country" → searchable country list; the bot justifies war, builds up divisions, stages on the border, builds forts and attacks when ready
