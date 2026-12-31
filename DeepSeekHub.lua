@@ -50,66 +50,6 @@
 --]]
 
 -- ============================================================================
--- Re-injection guard
--- ============================================================================
-do
-	local okStop = pcall(function()
-		local gcFn = getgc
-		local getUv = getupvalues
-		local setUv = setupvalue
-		if type(gcFn) ~= "function" or type(getUv) ~= "function" or type(setUv) ~= "function" then return end
-		local gc = gcFn(true)
-		if type(gc) ~= "table" then return end
-		local stateTables = {}
-		for _, obj in ipairs(gc) do
-			if type(obj) == "table" then
-				local phase = rawget(obj, "phase")
-				local actions = rawget(obj, "actions")
-				if type(phase) == "string" and type(actions) == "number" and rawget(obj, "country") ~= nil then
-					stateTables[obj] = true
-				end
-			end
-		end
-		if next(stateTables) == nil then return end
-		local tickFns = {}
-		for _, obj in ipairs(gc) do
-			if type(obj) == "function" then
-				local okv, uvs = pcall(getUv, obj)
-				if okv and type(uvs) == "table" then
-					for _, v in pairs(uvs) do
-						if stateTables[v] then tickFns[obj] = true; break end
-					end
-				end
-			end
-		end
-		local noop = function() end
-		for _, obj in ipairs(gc) do
-			if type(obj) == "function" and not tickFns[obj] then
-				local okv, uvs = pcall(getUv, obj)
-				if okv and type(uvs) == "table" then
-					for i, v in pairs(uvs) do
-						if tickFns[v] then pcall(setUv, obj, i, noop) end
-					end
-				end
-			end
-		end
-		for f in pairs(tickFns) do
-			local okv, uvs = pcall(getUv, f)
-			if okv and type(uvs) == "table" then
-				for i, v in pairs(uvs) do
-					if type(v) == "table" then
-						local first = rawget(v, 1)
-						if type(first) == "table" and rawget(first, "name") ~= nil and rawget(first, "fn") ~= nil and rawget(first, "interval") ~= nil then
-							pcall(setUv, f, i, {})
-						end
-					end
-				end
-			end
-		end
-	end)
-end
-
--- ============================================================================
 -- Services & player
 -- ============================================================================
 local Players = game:GetService("Players")
@@ -123,7 +63,7 @@ local TweenService = game:GetService("TweenService")
 local task = task or { wait = wait, spawn = spawn, delay = delay }
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-	for _ = 1, 150 do
+	for _ = 1, 300 do
 		task.wait(0.1)
 		LocalPlayer = Players.LocalPlayer
 		if LocalPlayer then break end
@@ -133,36 +73,56 @@ assert(LocalPlayer, "DeepSeek Hub must run on a Roblox client")
 
 local GENV = nil
 pcall(function()
-	GENV = (type(getgenv) == "function" and getgenv()) or _G
+	local g = type(getgenv) == "function" and getgenv() or nil
+	if type(g) == "table" then GENV = g end
 end)
+if type(GENV) ~= "table" then GENV = _G end
 if type(GENV) ~= "table" then GENV = {} end
-local MY_GEN = (tonumber(GENV.AutoGameGen) or 0) + 1
-GENV.AutoGameGen = MY_GEN
+local okGen, gen = pcall(function() return (tonumber(GENV.AutoGameGen) or 0) + 1 end)
+local MY_GEN = okGen and gen or 1
+pcall(function() GENV.AutoGameGen = MY_GEN end)
 local function isCurrentGeneration()
-	return GENV.AutoGameGen == MY_GEN
+	local ok, cur = pcall(function() return GENV.AutoGameGen end)
+	if not ok or cur == nil then return true end
+	return cur == MY_GEN
 end
 
 -- ============================================================================
 -- Remotes
 -- ============================================================================
+function DeepSeekWaitChild(parent, name, tries)
+	if not parent then return nil end
+	local found = parent:FindFirstChild(name)
+	if found then return found end
+	local limit = tries or 240
+	for _ = 1, limit do
+		local ok, res = pcall(function() return parent:WaitForChild(name, 0.5) end)
+		if ok and res then return res end
+		local again = parent:FindFirstChild(name)
+		if again then return again end
+		task.wait(0.5)
+	end
+	return parent:FindFirstChild(name)
+end
+
 local RS = ReplicatedStorage
-local Common = RS:WaitForChild("Common", 20)
-local Countries = RS:WaitForChild("Countries", 20)
-local PlayerRemotes = RS:WaitForChild("Player", 20)
-local ArmyRemotes = RS:WaitForChild("Army", 20)
-local GovernmentRemotes = RS:WaitForChild("Government", 20)
-local ResearchRemotes = RS:WaitForChild("Research", 20)
-local DiplomacyRemotes = RS:WaitForChild("Diplomacy", 20)
-local CitiesRemotes = RS:WaitForChild("Cities", 20)
-local PortRemotes = CitiesRemotes:WaitForChild("Port", 20)
-local EconomyRemotes = RS:WaitForChild("Economy", 20)
-local FleetRemotes = RS:WaitForChild("Fleet", 20)
-local PlanesRemotes = RS:WaitForChild("Planes", 20)
-local TileProjectRemotes = RS:WaitForChild("TileProjects", 20)
-local StrikeRemotes = RS:WaitForChild("Strikes", 20)
-local ProductionRemotes = RS:WaitForChild("Production", 20)
-local ServersRemotes = RS:WaitForChild("Servers", 20)
-local DailyRewardRemotes = RS:WaitForChild("DailyReward", 20)
+local Common = DeepSeekWaitChild(RS, "Common")
+local Countries = DeepSeekWaitChild(RS, "Countries")
+local PlayerRemotes = DeepSeekWaitChild(RS, "Player")
+local ArmyRemotes = DeepSeekWaitChild(RS, "Army")
+local GovernmentRemotes = DeepSeekWaitChild(RS, "Government")
+local ResearchRemotes = DeepSeekWaitChild(RS, "Research")
+local DiplomacyRemotes = DeepSeekWaitChild(RS, "Diplomacy")
+local CitiesRemotes = DeepSeekWaitChild(RS, "Cities")
+local PortRemotes = DeepSeekWaitChild(CitiesRemotes, "Port")
+local EconomyRemotes = DeepSeekWaitChild(RS, "Economy")
+local FleetRemotes = DeepSeekWaitChild(RS, "Fleet")
+local PlanesRemotes = DeepSeekWaitChild(RS, "Planes")
+local TileProjectRemotes = DeepSeekWaitChild(RS, "TileProjects")
+local StrikeRemotes = DeepSeekWaitChild(RS, "Strikes")
+local ProductionRemotes = DeepSeekWaitChild(RS, "Production")
+local ServersRemotes = DeepSeekWaitChild(RS, "Servers")
+local DailyRewardRemotes = DeepSeekWaitChild(RS, "DailyReward")
 
 local function safeRequire(parent, name)
 	if not parent then return nil end
@@ -5145,7 +5105,8 @@ local function getIconAsset(name)
 	local url = ""
 	local b64 = ICON_DATA[name]
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
-	if b64 and assetFn and type(writefile) == "function" then
+	local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	if b64 and assetFn and type(writefile) == "function" and not touchOnly then
 		local data = nil
 		local function payload()
 			if not data then data = decodeBase64(b64) end
@@ -5282,7 +5243,21 @@ end
 
 local function buildGUI()
 	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
-	if not playerGui then playerGui = LocalPlayer:WaitForChild("PlayerGui", 10) end
+	if not playerGui then
+		local okP, pg = pcall(function() return LocalPlayer:WaitForChild("PlayerGui", 10) end)
+		if okP then playerGui = pg end
+	end
+	if not playerGui then
+		local okH, hui = pcall(function()
+			if type(gethui) == "function" then return gethui() end
+			return nil
+		end)
+		if okH and hui then playerGui = hui end
+	end
+	if not playerGui then
+		local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+		if okC then playerGui = cg end
+	end
 	if not playerGui then return end
 	local old = playerGui:FindFirstChild("DeepSeekHub")
 	if old then old:Destroy() end
@@ -5291,9 +5266,10 @@ local function buildGUI()
 	table.clear(presetCardRefreshers)
 
 	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-	local compact = viewport.X < 700 or viewport.Y < 480
+	local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local compact = touchOnly or viewport.X < 700 or viewport.Y < 480
 	local function layoutSize(vp)
-		local c = vp.X < 700 or vp.Y < 480
+		local c = touchOnly or vp.X < 700 or vp.Y < 480
 		if c then
 			return math.clamp(math.min(vp.X - 16, 640), 300, 640), math.clamp(vp.Y - 16, 240, 520)
 		end
@@ -7051,11 +7027,68 @@ end
 -- ============================================================================
 -- Main loop
 -- ============================================================================
+function DeepSeekShowError(message)
+	pcall(function()
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		if not pg then
+			local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+			if okC then pg = cg end
+		end
+		if not pg then return end
+		local old = pg:FindFirstChild("DeepSeekHubError")
+		if old then old:Destroy() end
+		local sg = Instance.new("ScreenGui")
+		sg.Name = "DeepSeekHubError"
+		sg.ResetOnSpawn = false
+		sg.DisplayOrder = 200
+		sg.Parent = pg
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(0, 320, 0, 150)
+		f.Position = UDim2.new(0.5, -160, 0.5, -75)
+		f.BackgroundColor3 = Color3.fromRGB(24, 14, 16)
+		f.BorderSizePixel = 0
+		f.Parent = sg
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = f
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -20, 1, -42)
+		lbl.Position = UDim2.new(0, 10, 0, 10)
+		lbl.BackgroundTransparency = 1
+		lbl.TextColor3 = Color3.fromRGB(255, 140, 140)
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 12
+		lbl.TextWrapped = true
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextYAlignment = Enum.TextYAlignment.Top
+		lbl.Text = "DeepSeek Hub failed to start:\n" .. tostring(message)
+		lbl.Parent = f
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(0, 80, 0, 26)
+		btn.Position = UDim2.new(1, -90, 1, -34)
+		btn.BackgroundColor3 = Color3.fromRGB(60, 30, 36)
+		btn.BorderSizePixel = 0
+		btn.Text = "Close"
+		btn.TextColor3 = Color3.fromRGB(255, 200, 200)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 12
+		btn.Parent = f
+		local bc = Instance.new("UICorner")
+		bc.CornerRadius = UDim.new(0, 6)
+		bc.Parent = btn
+		btn.Activated:Connect(function() sg:Destroy() end)
+	end)
+end
+
 local function main()
-	refreshCountryMaps()
-	setupEventHandlers()
-	buildGUI()
-	loadConfig()
+	pcall(refreshCountryMaps)
+	pcall(setupEventHandlers)
+	local okGui, guiErr = pcall(buildGUI)
+	if not okGui then
+		warn("[DeepSeek Hub] GUI error: " .. tostring(guiErr))
+		DeepSeekShowError(guiErr)
+	end
+	pcall(loadConfig)
 	BotStatus.phase = "running"
 	publishStatus()
 
