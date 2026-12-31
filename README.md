@@ -7,7 +7,7 @@ Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Moder
 ## Loadscript
 
 ```lua
-(loadstring or load)(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua"))()
+loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua"))()
 ```
 
 ## Features
