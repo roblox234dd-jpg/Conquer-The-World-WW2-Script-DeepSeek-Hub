@@ -260,6 +260,8 @@ local Config = {
 	AutoDefendCoast = true,
 	AutoHuntFleets = true,
 	AutoSaveResearch = true,
+	AutoSquads = true,
+	SquadSize = 3,
 	UseCustomProduction = false,
 	Aggression = 50,
 	ReserveMoney = 25000,
@@ -2089,6 +2091,9 @@ local pendingOrder = setmetatable({}, { __mode = "k" })
 local unitWarTarget = setmetatable({}, { __mode = "k" })
 local embarkGoal = setmetatable({}, { __mode = "k" })
 local defendGoal = setmetatable({}, { __mode = "k" })
+local squadAssign = setmetatable({}, { __mode = "k" })
+local lastUnitOrder = setmetatable({}, { __mode = "k" })
+local pendingUnit = setmetatable({}, { __mode = "k" })
 local lastEmbarkAssign = -1000
 
 local function sendMoveOrder(tile, target)
@@ -2328,7 +2333,8 @@ local function managerArmyMovement(country)
 			for _, u in ipairs(ownUnits) do
 				if embarkGoal[u.model] == bestPort.name then assigned += 1 end
 			end
-			local want = math.min(bestPort.freeCap, math.max(0, math.floor((#ownUnits - 8) / 3)), 4)
+			local reserve = (#ownUnits > 6) and 3 or 1
+			local want = math.min(bestPort.freeCap, math.max(0, #ownUnits - reserve), 4)
 			if assigned < want and clock - lastEmbarkAssign >= 1.5 then
 				lastEmbarkAssign = clock
 				local portPos = tileOf[bestPort.id].Position
@@ -2622,6 +2628,116 @@ local function managerArmyMovement(country)
 		end
 	end
 
+	-- 5b. Squad planner: divisions are grouped into kill teams that gather around
+	-- one enemy tile and attack it together — two divisions beat a single
+	-- defender, while a lone attacker would just retreat. Targets prefer weak
+	-- defenders, urban tiles and enemy cities.
+	local squadSize = math.clamp(math.floor(tonumber(Config.SquadSize) or 3), 1, 5)
+	local squadTarget = {}
+	local squadTargets = {}
+	if atWar and Config.AutoSquads ~= false then
+		local priorityTiles = {}
+		for name in pairs(enemySet) do
+			local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
+			local cities = obj and getChild(obj, "Cities")
+			if cities then
+				for _, city in ipairs(cities:GetChildren()) do
+					local tn = getAttr(city, "tileName")
+					local cid = tn and nameToIdx[tostring(tn)]
+					if cid then priorityTiles[cid] = getAttr(city, "isCapital") == true and 140 or 60 end
+				end
+			end
+		end
+		local candidates = {}
+		for _, n in ipairs(landIdx) do
+			if enemyLand[n] and enemyModelOn[n] then
+				local adjPassable = 0
+				for _, a in ipairs(adjIdx[n]) do
+					if passArr[a] then adjPassable += 1 end
+				end
+				local defModel = enemyModelOn[n]
+				local defHp = tonumber(getAttr(defModel, "health", 100)) or 100
+				local nearest = 1e9
+				for _, u in ipairs(ownUnits) do
+					if u.hp > 30 and not defendGoal[u.model] and not embarkGoal[u.model] then
+						local d = (u.tile.Position - tileOf[n].Position).Magnitude
+						if d < nearest then nearest = d end
+					end
+				end
+				if nearest < 1e8 and (adjPassable >= 2 or defHp <= 40 or squadSize <= 1) then
+					local score = (adjPassable >= 2) and 120 or -60
+					score -= defHp * 0.9
+					score += priorityTiles[n] or 0
+					if getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
+					score -= nearest * 0.2
+					candidates[#candidates + 1] = { id = n, score = score, defHp = defHp, model = defModel }
+				end
+			end
+		end
+		table.sort(candidates, function(a, b) return a.score > b.score end)
+		local assigned = {}
+		for model in pairs(defendGoal) do assigned[model] = true end
+		for model in pairs(embarkGoal) do assigned[model] = true end
+		for model in pairs(squadAssign) do
+			if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 then squadAssign[model] = nil end
+		end
+		local maxTargets = 3
+		local picked = 0
+		for _, c in ipairs(candidates) do
+			if picked >= maxTargets then break end
+			local members, used = {}, {}
+			for _, u in ipairs(ownUnits) do
+				if not assigned[u.model] and u.hp > 30 and squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" then
+					local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
+					if d < 170 then members[#members + 1] = u; used[u.model] = true end
+				end
+			end
+			if #members < squadSize then
+				local units = {}
+				for _, u in ipairs(ownUnits) do
+					if not assigned[u.model] and not used[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" then
+						local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
+						if d < 150 then units[#units + 1] = { u = u, d = d } end
+					end
+				end
+				table.sort(units, function(a, b) return a.d < b.d end)
+				for _, e in ipairs(units) do
+					if #members >= squadSize then break end
+					members[#members + 1] = e.u
+					used[e.u.model] = true
+				end
+			end
+			local minMembers = math.min(2, squadSize)
+			if #members >= minMembers or (#members >= 1 and c.defHp <= 40) then
+				picked += 1
+				for _, u in ipairs(members) do
+					assigned[u.model] = true
+					squadTarget[u.model] = c.id
+					squadAssign[u.model] = c.id
+				end
+				squadTargets[c.id] = { id = c.id, members = members, defHp = c.defHp, model = c.model }
+			else
+				for _, u in ipairs(members) do squadAssign[u.model] = nil end
+			end
+		end
+		for _, u in ipairs(ownUnits) do
+			if squadAssign[u.model] and not squadTarget[u.model] then squadAssign[u.model] = nil end
+		end
+		for tid, entry in pairs(squadTargets) do
+			local aDist, aFree, aq, afq = {}, {}, {}, {}
+			for _, a in ipairs(adjIdx[tid]) do
+				if passArr[a] then
+					if aDist[a] == nil then aDist[a] = 0; aq[#aq + 1] = a end
+					if freeArr[a] and aFree[a] == nil then aFree[a] = 0; afq[#afq + 1] = a end
+				end
+			end
+			bfs(aDist, aq, passArr)
+			bfs(aFree, afq, freeArr)
+			entry.dist = aDist
+			entry.freeDist = aFree
+		end
+	end
+
 	local function stepToField(i, fDist, gDist, targetId)
 		if i == targetId then return nil end
 		local best, bestKey = nil, nil
@@ -2661,6 +2777,52 @@ local function managerArmyMovement(country)
 				return stepToField(i, portFree, portDist, pid)
 			end
 		end
+		local squadId = squadTarget[unit]
+		local squadEntry = squadId and squadTargets[squadId] or nil
+		if squadEntry then
+			local adjacent = false
+			for _, n in ipairs(adjIdx[i]) do
+				if n == squadId then adjacent = true; break end
+			end
+			if adjacent then
+				local unitHp = getAttr(unit, "health", 100) or 100
+				if unitHp > 20.5 then
+					local readyCount, readyPower = 0, 0
+					local function addAttacker(hp, tileId)
+						if hp > 20.5 and tileId then
+							for _, n in ipairs(adjIdx[tileId]) do
+								if n == squadId then
+									readyCount += 1
+									readyPower += hp - 20
+									return
+								end
+							end
+						end
+					end
+					for _, m in ipairs(squadEntry.members) do
+						if m.Parent then
+							local mid = nameToIdx[m.Parent.Name]
+							if mid then addAttacker(getAttr(m, "health", 100) or 100, mid) end
+						end
+					end
+					for _, u in ipairs(ownUnits) do
+						if u.model ~= unit and squadTarget[u.model] ~= squadId then
+							addAttacker(u.hp, u.id)
+						end
+					end
+					local already = tonumber(getAttr(squadEntry.model, "attackerCount", 0)) or 0
+					local defHp = tonumber(getAttr(squadEntry.model, "health", 100)) or 100
+					local needPower = (defHp - 10) * 1.6 / math.max(1, readyCount)
+					local enough = (readyCount >= 2 and readyPower >= needPower)
+						or (readyCount >= 1 and (defHp <= 40 or (already >= 1 and readyPower >= 25) or (unitHp >= 70 and defHp <= 55)))
+						or (squadSize <= 1 and readyPower >= (defHp - 10) * 2.1)
+					if enough then return squadId end
+				end
+				return nil
+			end
+			local step = stepToField(i, squadEntry.freeDist, squadEntry.dist, -1)
+			if step then return step end
+		end
 		local opts = attackOptions[i]
 		if opts then
 			-- Empty enemy tiles are captured by walking in. A tile held by an
@@ -2684,8 +2846,8 @@ local function managerArmyMovement(country)
 						-- Each attacker needs enough health (above the 20 retreat line)
 						-- to outlast the defender: the defender splits its damage between
 						-- all attackers, so more flankers need less health each.
-						local need = (defHp - 10) * 2.1 / math.max(1, count)
-						valid = power >= need or (already >= 1 and power >= 30)
+						local need = (defHp - 10) * 1.8 / math.max(1, count)
+						valid = power >= need or (already >= 1 and power >= 25) or (defHp <= 40 and unitHp > 40)
 					end
 				else
 					valid = not claimed[n]
@@ -2734,44 +2896,40 @@ local function managerArmyMovement(country)
 		return step
 	end
 
-	-- 6. Orders: one per tile. Ready divisions obey immediately; moving divisions
-	--    are re-routed only when the chosen target changed.
+	-- 6. Orders: ready divisions obey immediately (stacked divisions on one tile
+	--    each get an order); moving divisions are re-routed only when the chosen
+	--    target changed.
 	local anyBusy = false
 	for _, u in ipairs(ownUnits) do
 		if u.state ~= nil and not READY_STATES[u.state] then anyBusy = true; break end
 	end
 
-	local readyByTile, movingByTile, orderIds, seenTile = {}, {}, {}, {}
+	local orders = {}
+	local movingSeen = {}
 	for _, u in ipairs(ownUnits) do
 		if isReadyUnit(u.model) then
-			if not readyByTile[u.id] then readyByTile[u.id] = u.model end
-		elseif isMovingUnit(u.model) then
-			if not movingByTile[u.id] then movingByTile[u.id] = u.model end
-		end
-	end
-	for _, u in ipairs(ownUnits) do
-		if not seenTile[u.id] and (readyByTile[u.id] or movingByTile[u.id]) then
-			seenTile[u.id] = true
-			orderIds[#orderIds + 1] = u.id
+			orders[#orders + 1] = { i = u.id, unit = u.model, ready = true }
+		elseif isMovingUnit(u.model) and not movingSeen[u.id] then
+			movingSeen[u.id] = true
+			orders[#orders + 1] = { i = u.id, unit = u.model, ready = false }
 		end
 	end
 
 	local actions = 0
 	local maxActions = 48
-	for _, i in ipairs(orderIds) do
+	for _, order in ipairs(orders) do
 		if actions >= maxActions then break end
+		local i = order.i
 		local tile = tileOf[i]
-		local readyUnit, movingUnit = readyByTile[i], movingByTile[i]
-		local unit = readyUnit or movingUnit
-		if not unit then
-			pendingOrder[tile] = nil
-		elseif not readyUnit and stagingBorder[i] then
+		local unit = order.unit
+		local readyUnit = order.ready and unit or nil
+		if not readyUnit and stagingBorder[i] then
 			pendingOrder[tile] = nil
 		else
-			local last = lastTileOrder[tile]
+			local last = readyUnit and lastUnitOrder[unit] or lastTileOrder[tile]
 			if not last or (clock - last) >= ORDER_COOLDOWN then
 				if readyUnit then
-					local pend = pendingOrder[tile]
+					local pend = pendingUnit[unit]
 					if pend then
 						local stillIdle = pend.model and pend.model.Parent == tile and isReadyUnit(pend.model)
 						if stillIdle then
@@ -2794,7 +2952,7 @@ local function managerArmyMovement(country)
 								moveFormatFails = 0
 							end
 						end
-						pendingOrder[tile] = nil
+						pendingUnit[unit] = nil
 					end
 				end
 
@@ -2808,9 +2966,6 @@ local function managerArmyMovement(country)
 				end
 
 				local target = pickTarget(i, unit)
-				-- A moving division keeps its current move while that move still
-				-- heads toward its goal; re-ordering it every tick (because a
-				-- neighbour got occupied) would reset its progress forever.
 				local keepMove = false
 				if not readyUnit then
 					local tt = getAttr(unit, "targetTile")
@@ -2854,10 +3009,12 @@ local function managerArmyMovement(country)
 
 				if shouldSend then
 					local _, fmt = sendMoveOrder(tile, tileOf[target])
-					lastTileOrder[tile] = clock
-					lastOrderTarget[tile] = target
 					if readyUnit then
-						pendingOrder[tile] = { model = readyUnit, target = target, fmt = fmt }
+						lastUnitOrder[unit] = clock
+						pendingUnit[unit] = { model = readyUnit, target = target, fmt = fmt }
+					else
+						lastTileOrder[tile] = clock
+						lastOrderTarget[tile] = target
 					end
 					actions += 1
 					markAction()
@@ -5123,6 +5280,7 @@ local function buildGUI()
 		{ "Auto Defend Coast", "AutoDefendCoast" },
 		{ "Auto Hunt Fleets", "AutoHuntFleets" },
 		{ "Auto Save Research", "AutoSaveResearch" },
+		{ "Auto Squads", "AutoSquads" },
 	}
 	local toggleRows = math.ceil(#toggleDefs / gridCols)
 	toggleGrid.Size = UDim2.new(1, 0, 0, toggleRows * toggleH + (toggleRows - 1) * 8)
@@ -5173,6 +5331,7 @@ local function buildGUI()
 	makeSlider(milTab, "Infantry Ratio", 0, 100, 1, function() return Config.RatioInfantry end, function(v) Config.RatioInfantry = v end, nextMil(), pctText)
 	makeSlider(milTab, "Tank Ratio", 0, 100, 1, function() return Config.RatioTanks end, function(v) Config.RatioTanks = v end, nextMil(), pctText)
 	makeSlider(milTab, "Anti-Tank Ratio", 0, 100, 1, function() return Config.RatioAntiTank end, function(v) Config.RatioAntiTank = v end, nextMil(), pctText)
+	makeSlider(milTab, "Attack Group Size", 1, 5, 1, function() return Config.SquadSize end, function(v) Config.SquadSize = v end, nextMil(), function(v) return tostring(math.floor(v + 0.5)) end)
 	makeSection(milTab, "Navy & Air", nextMil())
 	makeSlider(milTab, "Navy Share", 0, 100, 1, function() return Config.NavyShare end, function(v) Config.NavyShare = v end, nextMil(), pctText)
 	makeSlider(milTab, "Air Share", 0, 100, 1, function() return Config.AirShare end, function(v) Config.AirShare = v end, nextMil(), pctText)
@@ -5245,7 +5404,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
