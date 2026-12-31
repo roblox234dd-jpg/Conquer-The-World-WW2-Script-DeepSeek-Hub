@@ -43,7 +43,7 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **Navy & landings** — builds ships, loads divisions onto transports, sails and lands on enemy coasts; warships hunt enemy fleets when stronger (1.15x power margin)
 - **Multi-beach landings** — loaded transports pick different enemy beaches: enemy cities and capitals first, then shores far from the beaches already chosen, so fleets no longer all land on one coast
 - **Airforce** — researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war and during preparation (Air Share), prioritizes forward airfields near the front and strikes only air regions its planes can reach (units, cities, capitals, transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II
-- **Preparation before war** (Prepare for War switch) — at peace the bot picks a target (War Target or best neighbour), marches divisions to its border or nearest coast, lines them along the front, builds forts, forward airfields and ships; justification starts only when army and staging are ready
+- **Preparation before war** (Prepare for War switch) — at peace the bot picks a target, spreads divisions over all our borders and coasts as guard posts, builds forts, forward airfields and ships; justification starts only when army and guard posts are ready
 - **War Target list** — shows only countries present on the current map
 - **War reserve** — ~25% of divisions (at least one) guard all borders and coasts instead of marching to the front
 - **Divisions move at any time** — march to the prepared front only when needed, stop once enough troops are in position
