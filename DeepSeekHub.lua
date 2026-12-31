@@ -3367,6 +3367,19 @@ local function managerArmyMovement(country)
 		return best
 	end
 
+	local function stepToGoal(i, passDist)
+		local cur = passDist and passDist[i]
+		if cur == nil or cur <= 0 then return nil end
+		local best, bestD = nil, cur
+		for _, n in ipairs(adjIdx[i]) do
+			if freeArr[n] and not claimed[n] then
+				local d = passDist[n]
+				if d ~= nil and d < bestD then bestD = d; best = n end
+			end
+		end
+		return best
+	end
+
 	local function pickTarget(i, unit)
 		local defendName = defendGoal[unit]
 		if defendName then
@@ -3390,21 +3403,21 @@ local function managerArmyMovement(country)
 			if guardFrontCache.unitStage[unit] then
 				if stagePostSet then
 					if stagePostSet[i] then return nil end
-					local step = stepToField(i, stageFree, stageDist, -1)
+					local step = stepToGoal(i, stageDist)
 					if step then return step end
 				end
 				return nil
 			end
 			if guardPostSet then
 				if guardPostSet[i] then return nil end
-				local step = stepToField(i, guardFree, guardDist, -1)
+				local step = stepToGoal(i, guardDist)
 				if step then return step end
 				return nil
 			end
 		elseif unitReserve[unit] then
 			if guardPostSet then
 				if guardPostSet[i] then return nil end
-				local step = stepToField(i, guardFree, guardDist, -1)
+				local step = stepToGoal(i, guardDist)
 				if step then return step end
 			end
 			return nil
@@ -3626,6 +3639,15 @@ local function managerArmyMovement(country)
 								local dCur, dTgt = portDist[i], portDist[tid]
 								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
 							end
+						elseif not atWar and guardFrontCache.unitStage[unit] and stageDist then
+							local dCur, dTgt = stageDist[i], stageDist[tid]
+							if (stagePostSet and stagePostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
+						elseif not atWar and guardDist then
+							local dCur, dTgt = guardDist[i], guardDist[tid]
+							if (guardPostSet and guardPostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
+						elseif atWar and unitReserve[unit] and guardDist then
+							local dCur, dTgt = guardDist[i], guardDist[tid]
+							if (guardPostSet and guardPostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
 						elseif enemyLand[tid] then
 							keepMove = true
 						else
@@ -3941,6 +3963,16 @@ local function managerFleets(country)
 			end
 		end
 	end
+	local function tileInCombat(tile)
+		for _, ch in ipairs(tile:GetChildren()) do
+			if ch:IsA("Model") then
+				local st = getAttr(ch, "state")
+				if st == "Attacking" or st == "Defending" then return true end
+				if (tonumber(getAttr(ch, "attackerCount", 0)) or 0) > 0 then return true end
+			end
+		end
+		return false
+	end
 	local landingTargets = {}
 	local seaTargets = {}
 	local enemyFleets = {}
@@ -3962,7 +3994,7 @@ local function managerFleets(country)
 				for _, n in ipairs(cache.adj[tile] or {}) do
 					if isSea(n) then coastal = true; seaTargets[n] = true end
 				end
-				if coastal then landingTargets[#landingTargets + 1] = tile end
+				if coastal and not tileInCombat(tile) then landingTargets[#landingTargets + 1] = tile end
 			end
 		end
 	end
@@ -4012,10 +4044,22 @@ local function managerFleets(country)
 		local fleetState = getAttr(fleet, "state")
 		local currentTargetAttr = getAttr(fleet, "targetTile")
 		local cooldown = (fleetState == "Moving") and 40 or 8
+		if last and last.combat then cooldown = 3 end
 		if not last or (clock - last.t) > cooldown then
 			local power, warships, loaded, transports = fleetPower(fleet)
+			local fleetInCombat = false
+			for _, other in ipairs(currentTile:GetChildren()) do
+				if other:IsA("Model") and other ~= fleet then
+					local oc = getAttr(other, "country")
+					if type(oc) == "string" and oc ~= country.Name then fleetInCombat = true; break end
+				end
+			end
+			if fleetInCombat then
+				lastFleetOrder[fleet] = { t = clock, target = currentTile, combat = true }
+			end
 			local targetTile = nil
 			local path = nil
+			if not fleetInCombat then
 			if loaded > 0 then
 				-- Loaded transports: spread landings across several beaches, preferring
 				-- enemy cities/capitals and shores far from the ones already chosen.
@@ -4071,6 +4115,7 @@ local function managerFleets(country)
 				for _, e in ipairs(nearby) do
 					tries += 1
 					if tries > 8 then break end
+					if tileInCombat(e.tile) then continue end
 					local p = findNavalPath(currentTile, e.tile, allowed)
 					if p and #p >= 2 and #p < 120 then path = p; targetTile = e.tile; break end
 				end
@@ -4092,7 +4137,8 @@ local function managerFleets(country)
 					if p and #p >= 2 and #p < 120 then path = p; targetTile = ef.tile; break end
 				end
 			end
-			if path and targetTile then
+			end
+			if not fleetInCombat and path and targetTile then
 				local alreadyMovingThere = fleetState == "Moving" and currentTargetAttr ~= nil and (currentTargetAttr == path[2].Name or currentTargetAttr == targetTile.Name)
 				if not alreadyMovingThere then fire(FleetRemotes.MoveFleet, path, fleet); markAction() end
 				lastFleetOrder[fleet] = { t = clock, target = targetTile }
