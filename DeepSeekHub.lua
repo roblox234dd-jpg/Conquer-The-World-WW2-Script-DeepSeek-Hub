@@ -257,6 +257,7 @@ local Config = {
 	AutoMissiles = true,
 	AutoDaily = true,
 	AutoAlliance = true,
+	AutoAcceptAlliance = true,
 	AutoDefendCoast = true,
 	AutoHuntFleets = true,
 	AutoSaveResearch = true,
@@ -1009,9 +1010,8 @@ local function budgetAdjustedWeights(country, weights)
 	if Config.AutoNavy and Config.NavyShare > 0 and (atWarNow or prepNavy) then
 		local techs = getChild(country, "Techs")
 		local navy = getChild(country, "Navy")
-		local dTech = techs and techs:FindFirstChild("Destroyer I")
-		if dTech and getAttr(dTech, "progress", 0) == 1 and navy then
-			local warships = 0
+		if techs and navy then
+			local warships, transports = 0, 0
 			local fleetsFolder = navy:FindFirstChild("Fleets")
 			if fleetsFolder then
 				for _, fo in ipairs(fleetsFolder:GetChildren()) do
@@ -1021,7 +1021,7 @@ local function budgetAdjustedWeights(country, weights)
 						for _, ship in ipairs(ships:GetChildren()) do
 							if ship:IsA("ObjectValue") then
 								local st = tostring(getAttr(ship, "shipType"))
-								if not string.find(st, "Transport") then warships += 1 end
+								if not string.find(st, "Transport") then warships += 1 else transports += 1 end
 							end
 						end
 					end
@@ -1036,13 +1036,14 @@ local function budgetAdjustedWeights(country, weights)
 						for _, ship in ipairs(docked:GetChildren()) do
 							if ship:IsA("ObjectValue") then
 								local st = tostring(getAttr(ship, "shipType"))
-								if not string.find(st, "Transport") then warships += 1 end
+								if not string.find(st, "Transport") then warships += 1 else transports += 1 end
 							end
 						end
 					end
 				end
 			end
-			if warships < 2 then
+			local dTech = techs:FindFirstChild("Destroyer I")
+			if dTech and getAttr(dTech, "progress", 0) == 1 and warships < 2 then
 				local price = getAttr(dTech, "unitPrice", 0) or 0
 				if price <= 0 then price = getAttr(dTech, "price", 0) or 55000 end
 				if NavyCommon and NavyCommon.GetShipPrice then
@@ -1050,6 +1051,17 @@ local function budgetAdjustedWeights(country, weights)
 					if ok2 and type(p) == "number" then price = p end
 				end
 				local need = price + 8000 - money
+				if need > savingsNeed then savingsNeed = need end
+			end
+			local tTech = techs:FindFirstChild("Transport Ship II") or techs:FindFirstChild("Transport Ship I")
+			if tTech and getAttr(tTech, "progress", 0) == 1 and transports < 6 then
+				local price = getAttr(tTech, "unitPrice", 0) or 0
+				if price <= 0 then price = getAttr(tTech, "price", 0) or 30000 end
+				if NavyCommon and NavyCommon.GetShipPrice then
+					local ok2, p = pcall(NavyCommon.GetShipPrice, tTech, navy)
+					if ok2 and type(p) == "number" then price = p end
+				end
+				local need = price + 6000 - money
 				if need > savingsNeed then savingsNeed = need end
 			end
 		end
@@ -1659,6 +1671,27 @@ local function getStagingTargets(country)
 	return staging, list
 end
 
+local function isPlannedWarTarget(country, name)
+	if not name then return false end
+	local explicit = Config.TargetCountry
+	if type(explicit) == "string" and explicit ~= "" and explicit ~= "Auto" and explicit == name then return true end
+	local _, prepName = getPrepareTarget(country)
+	if prepName == name then return true end
+	local _, _, _, _, justifications = getDiplomacySets(country)
+	return justifications[name] ~= nil
+end
+
+local function allianceRequestAllowed(country, requester)
+	if Config.AutoAcceptAlliance == false then return false end
+	if not country or not requester then return false end
+	local name = requester.Name
+	if not name or name == country.Name then return false end
+	if isPlannedWarTarget(country, name) then return false end
+	local enemies = getDiplomacySets(country)
+	if enemies[name] then return false end
+	return true
+end
+
 local prepInfoCache = { t = -1000, country = nil, info = nil }
 local function getPreparationInfo(country)
 	if prepInfoCache.country == country and (os.clock() - prepInfoCache.t) < 5 then
@@ -1689,11 +1722,9 @@ local function getPreparationInfo(country)
 			if not isSea(tile) then
 				local hex = tileColorHex(tile)
 				if targetHex and hex == targetHex then targetLand[tile] = true end
-				if hex == myHex then
+				if targetHex and hex == myHex then
 					for _, n in ipairs(cache.adj[tile] or {}) do
-						if isSea(n) then frontier[tile] = true; break end
-						local nh = tileColorHex(n)
-						if nh ~= "" and nh ~= myHex then frontier[tile] = true; break end
+						if not isSea(n) and tileColorHex(n) == targetHex then frontier[tile] = true; break end
 					end
 				end
 			end
@@ -1840,13 +1871,15 @@ local function managerDiplomacy(country)
 	end
 
 	local diplomacy = getChild(country, "Diplomacy")
-	if diplomacy then
+	if diplomacy and Config.AutoAcceptAlliance ~= false then
 		local requests = getChild(diplomacy, "AllianceRequests")
 		if requests then
 			for _, v in ipairs(requests:GetChildren()) do
 				if v:IsA("ObjectValue") and canCall("allyreq_" .. v.Name, 5) then
 					local requester = v.Value or countryByName[v.Name]
-					if requester then fire(DiplomacyRemotes.AllianceRequestResponse, requester, true) end
+					if requester and allianceRequestAllowed(country, requester) then
+						fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
+					end
 				end
 			end
 		end
@@ -1860,8 +1893,8 @@ local function managerDiplomacy(country)
 			local candidates = {}
 			for name, obj in pairs(countryByName) do
 				if name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
-					and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
-					and not isFriendlyName(country, name) then
+					and not justifications[name] and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
+					and not isFriendlyName(country, name) and not isPlannedWarTarget(country, name) then
 					local otherGov = getChild(obj, "Government")
 					if getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
 				end
@@ -1922,6 +1955,13 @@ local function managerDiplomacy(country)
 			if getAttr(f, "Ready") == true and getAttr(f, "Formed") ~= true then
 				invoke(GovernmentRemotes.TryFormCountry, f.Name); break
 			end
+		end
+	end
+	local explicitTarget = Config.TargetCountry
+	if type(explicitTarget) == "string" and explicitTarget ~= "" and explicitTarget ~= "Auto" then
+		local eo = countryByName[explicitTarget]
+		if eo and isFriendlyName(country, explicitTarget) then
+			BotStatus.note = explicitTarget .. " is our ally - cancel the alliance or pick another target"
 		end
 	end
 end
@@ -2255,6 +2295,7 @@ local lastOrderTarget = setmetatable({}, { __mode = "k" })
 local pendingOrder = setmetatable({}, { __mode = "k" })
 local unitWarTarget = setmetatable({}, { __mode = "k" })
 local unitReserve = setmetatable({}, { __mode = "k" })
+local unitStage = setmetatable({}, { __mode = "k" })
 local guardGoal = setmetatable({}, { __mode = "k" })
 local guardFrontCache = { t = -1000, key = nil, ids = {} }
 local guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
@@ -2504,14 +2545,14 @@ local function managerArmyMovement(country)
 			for _, u in ipairs(ownUnits) do
 				if embarkGoal[u.model] == bestPort.name then assigned += 1 end
 			end
-			local reserve = (#ownUnits > 6) and 3 or 1
-			local want = math.min(bestPort.freeCap, math.max(0, #ownUnits - reserve), 4)
-			if assigned < want and clock - lastEmbarkAssign >= 1.5 then
+			local reserve = math.max(2, math.floor(#ownUnits * 0.3 + 0.5))
+			local want = math.min(bestPort.freeCap, math.max(0, #ownUnits - reserve), 8)
+			if assigned < want and clock - lastEmbarkAssign >= 1.0 then
 				lastEmbarkAssign = clock
 				local portPos = tileOf[bestPort.id].Position
 				local candidates = {}
 				for _, u in ipairs(ownUnits) do
-					if not embarkGoal[u.model] and u.hp > 55 and (u.state == "Idle" or u.state == "Moving") then
+					if not embarkGoal[u.model] and not unitReserve[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
 						candidates[#candidates + 1] = u
 					end
 				end
@@ -2531,6 +2572,7 @@ local function managerArmyMovement(country)
 	local attackOptions, stagingBorder = {}, {}
 	local stagingEnough = false
 	local guardPostSet = nil
+	local stagePostSet = nil
 	local dist, queue = {}, {}
 	local freeDist, freeQueue = {}, {}
 
@@ -2546,6 +2588,120 @@ local function managerArmyMovement(country)
 				end
 			end
 		end
+	end
+
+	local function getGuardGroups(guardKey)
+		if guardFrontCache.key == guardKey and (clock - guardFrontCache.t) <= 8 and guardFrontCache.groups then
+			return guardFrontCache.groups
+		end
+		local byName, groups, coastTiles = {}, {}, {}
+		for _, i in ipairs(landIdx) do
+			if hexOf[i] == myHex then
+				local names, coast = nil, false
+				for _, n in ipairs(adjIdx[i]) do
+					if cache.sea and cache.sea[tileOf[n]] then
+						coast = true
+					else
+						local h = hexOf[n]
+						if h ~= "" and h ~= myHex then
+							local owner = colorToCountry[h]
+							if owner and owner ~= country.Name then
+								names = names or {}
+								names[owner] = true
+							end
+						end
+					end
+				end
+				if names then
+					for name in pairs(names) do
+						local g = byName[name]
+						if not g then g = { name = name, tiles = {}, weight = 0 }; byName[name] = g; groups[#groups + 1] = g end
+						g.tiles[#g.tiles + 1] = i
+					end
+				end
+				if coast then coastTiles[#coastTiles + 1] = i end
+			end
+		end
+		local maxW = 0
+		for _, g in ipairs(groups) do
+			local obj = countryByName[g.name]
+			local w = math.max(1, countryPower(obj))
+			if enemySet[g.name] then w = w * 1.3 end
+			g.weight = w
+			if w > maxW then maxW = w end
+		end
+		if #coastTiles > 0 then
+			groups[#groups + 1] = { name = "coast", tiles = coastTiles, weight = maxW > 0 and maxW * 0.4 or 1 }
+		end
+		guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.groups = groups
+		return groups
+	end
+
+	local function pickGuardPosts(groups, wantCount, excludeEnemy)
+		local active, totalW = {}, 0
+		for _, g in ipairs(groups) do
+			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) then
+				active[#active + 1] = g
+				totalW += g.weight
+			end
+		end
+		local posts, postSet = {}, {}
+		if #active == 0 or totalW <= 0 or wantCount <= 0 then return posts, postSet end
+		local alloc, used = {}, 0
+		for _, g in ipairs(active) do
+			local k = math.floor(wantCount * g.weight / totalW + 0.5)
+			if k < 1 and #active <= wantCount then k = 1 end
+			if k > #g.tiles then k = #g.tiles end
+			alloc[g] = k
+			used += k
+		end
+		while used > wantCount do
+			local bestG, bestK = nil, 0
+			for _, g in ipairs(active) do
+				local k = alloc[g]
+				if k > 1 and k > bestK then bestG, bestK = g, k end
+			end
+			if not bestG then
+				for _, g in ipairs(active) do
+					local k = alloc[g]
+					if k > 0 and k > bestK then bestG, bestK = g, k end
+				end
+			end
+			if not bestG then break end
+			alloc[bestG] = alloc[bestG] - 1
+			used -= 1
+		end
+		while used < wantCount do
+			local added = false
+			for _, g in ipairs(active) do
+				if used >= wantCount then break end
+				if alloc[g] < #g.tiles then alloc[g] = alloc[g] + 1; used += 1; added = true end
+			end
+			if not added then break end
+		end
+		for _, g in ipairs(active) do
+			local k = alloc[g]
+			if k > 0 then
+				local tiles = g.tiles
+				if k >= #tiles then
+					for _, id in ipairs(tiles) do
+						if not postSet[id] then postSet[id] = true; posts[#posts + 1] = id end
+					end
+				else
+					table.sort(tiles, function(a, b)
+						local pa, pb = tileOf[a].Position, tileOf[b].Position
+						if pa.X ~= pb.X then return pa.X < pb.X end
+						return pa.Z < pb.Z
+					end)
+					for j = 1, k do
+						local idx = math.floor((j - 0.5) * #tiles / k) + 1
+						local id = tiles[math.clamp(idx, 1, #tiles)]
+						if not postSet[id] then postSet[id] = true; posts[#posts + 1] = id end
+					end
+				end
+			end
+		end
+		return posts, postSet
 	end
 
 	local enemyFields = {}
@@ -2616,47 +2772,41 @@ local function managerArmyMovement(country)
 		end
 		if #enemyList > 0 then
 			local total = #ownUnits
-			-- Frontier = our tiles next to a foreign country or the sea. Keep a
-			-- quarter of the army guarding the fronts that are not the attack
-			-- front (divisions already there stay), the rest marches to the enemy.
+			-- Guards scale with neighbour strength: the stronger the neighbours,
+			-- the larger the reserve and the more guard posts on their borders.
 			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
-			if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
-				local ids, set = {}, {}
-				for _, i in ipairs(landIdx) do
-					if hexOf[i] == myHex then
-						local frontier = false
-						for _, n in ipairs(adjIdx[i]) do
-							if cache.sea and cache.sea[tileOf[n]] then frontier = true; break end
-							local h = hexOf[n]
-							if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
-						end
-						if frontier then ids[#ids + 1] = i; set[i] = true end
-					end
-				end
-				guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids; guardFrontCache.set = set
+			local groups = getGuardGroups(guardKey)
+			local myPower = math.max(1, countryPower(country))
+			local maxNeighborPower = 0
+			for _, g in ipairs(groups) do
+				if g.name ~= "coast" and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
 			end
-			local otherFront = {}
-			for _, id in ipairs(guardFrontCache.ids or {}) do
-				local enemyAdj = false
-				for _, n in ipairs(adjIdx[id]) do
-					if enemyLand[n] or enemyModelOn[n] then enemyAdj = true; break end
-				end
-				if not enemyAdj then otherFront[id] = true end
-			end
-			guardPostSet = next(otherFront) ~= nil and otherFront or nil
+			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
+			local guardShare = math.clamp(0.2 + 0.35 * ratio, 0.2, 0.55)
 			local reserveCount = 0
-			if total >= 6 then reserveCount = math.max(1, math.floor(total * 0.25 + 0.5)) end
+			if total >= 6 then
+				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
+				if reserveCount > total - 2 then reserveCount = math.max(0, total - 2) end
+			end
+			local _, postSet = pickGuardPosts(groups, reserveCount, false)
+			guardPostSet = next(postSet) ~= nil and postSet or nil
 			local reserveSet = {}
 			if reserveCount > 0 then
 				local cand = {}
 				for _, u in ipairs(ownUnits) do
-					local onOther = otherFront[u.id] == true
+					local onPost = guardPostSet ~= nil and guardPostSet[u.id] == true
+					local wasReserve = unitReserve[u.model] == true
 					local d = freeDist[u.id] or dist[u.id] or 1e9
-					cand[#cand + 1] = { model = u.model, onOther = onOther, d = d }
+					local prio = 1
+					if wasReserve and onPost then prio = 4
+					elseif wasReserve then prio = 3
+					elseif onPost and d > 0 then prio = 2 end
+					cand[#cand + 1] = { model = u.model, prio = prio, d = d }
 				end
 				table.sort(cand, function(a, b)
-					if a.onOther ~= b.onOther then return a.onOther end
-					return a.d > b.d
+					if a.prio ~= b.prio then return a.prio > b.prio end
+					if a.d ~= b.d then return a.d > b.d end
+					return tostring(a.model.Name) < tostring(b.model.Name)
 				end)
 				for k = 1, math.min(reserveCount, #cand) do reserveSet[cand[k].model] = true end
 			end
@@ -2739,26 +2889,64 @@ local function managerArmyMovement(country)
 			BotStatus.warPlan = table.concat(plan, ",")
 		end
 	else
-		-- 3b. Peace preparation: divisions guard the nearest border or coast
-		-- (units already on a front stay there), so all fronts are covered
-		-- without marching everyone to one future enemy.
+		-- 3b. Peace preparation: most divisions line up on the target border,
+		-- the rest guard every other front weighted by neighbour strength.
 		local guardKey = country.Name .. "|peace|" .. table.concat(stagingList, ",") .. "|" .. tostring(cache.version)
-		if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
-			local ids, set = {}, {}
-			for _, i in ipairs(landIdx) do
-				if hexOf[i] == myHex then
-					local frontier = false
-					for _, n in ipairs(adjIdx[i]) do
-						if cache.sea and cache.sea[tileOf[n]] then frontier = true; break end
-						local h = hexOf[n]
-						if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
-					end
-					if frontier then ids[#ids + 1] = i; set[i] = true end
-				end
+		local groups = getGuardGroups(guardKey)
+		local prepObj, prepName = nil, nil
+		if Config.PrepareWar ~= false then prepObj, prepName = getPrepareTarget(country) end
+		local targetGroup = nil
+		if prepName then
+			for _, g in ipairs(groups) do
+				if g.name == prepName then targetGroup = g; break end
 			end
-			guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids; guardFrontCache.set = set
 		end
-		guardPostSet = next(guardFrontCache.set or {}) ~= nil and guardFrontCache.set or nil
+		local totalUnits = #ownUnits
+		local stagePosts, stageSet = {}, {}
+		if targetGroup and #targetGroup.tiles > 0 and totalUnits > 0 then
+			local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, #targetGroup.tiles)
+			stagePosts, stageSet = pickGuardPosts({ targetGroup }, wantStage, false)
+		end
+		stagePostSet = next(stageSet) ~= nil and stageSet or nil
+		local stageCount = 0
+		for _ in pairs(stageSet) do stageCount += 1 end
+		local guardWant = math.max(0, totalUnits - stageCount)
+		local guardPosts, guardSet = {}, {}
+		if guardWant > 0 then
+			local otherGroups = {}
+			for _, g in ipairs(groups) do
+				if g ~= targetGroup then otherGroups[#otherGroups + 1] = g end
+			end
+			guardPosts, guardSet = pickGuardPosts(otherGroups, guardWant, false)
+		end
+		guardPostSet = next(guardSet) ~= nil and guardSet or nil
+		local stageDistTmp, stageQueueTmp = {}, {}
+		if stagePostSet then
+			for gid in pairs(stagePostSet) do
+				stageDistTmp[gid] = 0
+				stageQueueTmp[#stageQueueTmp + 1] = gid
+			end
+			bfs(stageDistTmp, stageQueueTmp, passArr)
+		end
+		local cand = {}
+		for _, u in ipairs(ownUnits) do
+			local wasStage = unitStage[u.model] == true
+			local onStage = stagePostSet ~= nil and stagePostSet[u.id] == true
+			local d = stageDistTmp[u.id] or 1e9
+			local prio = 1
+			if wasStage and onStage then prio = 4
+			elseif wasStage then prio = 3
+			elseif onStage then prio = 2 end
+			cand[#cand + 1] = { model = u.model, prio = prio, d = d }
+		end
+		table.sort(cand, function(a, b)
+			if a.prio ~= b.prio then return a.prio > b.prio end
+			if a.d ~= b.d then return a.d < b.d end
+			return tostring(a.model.Name) < tostring(b.model.Name)
+		end)
+		table.clear(unitStage)
+		for k = 1, math.min(stageCount, #cand) do unitStage[cand[k].model] = true end
+		table.clear(unitReserve)
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
 
@@ -2806,6 +2994,20 @@ local function managerArmyMovement(country)
 		end
 		bfs(guardDist, gq, passArr)
 		bfs(guardFree, gfq, freeArr)
+	end
+
+	-- Distance field toward the staging posts on the target border.
+	local stageDist, stageFree = nil, nil
+	if stagePostSet and next(stagePostSet) ~= nil then
+		stageDist, stageFree = {}, {}
+		local sq, sfq = {}, {}
+		for sid in pairs(stagePostSet) do
+			stageDist[sid] = 0
+			sq[#sq + 1] = sid
+			if freeArr[sid] then stageFree[sid] = 0; sfq[#sfq + 1] = sid end
+		end
+		bfs(stageDist, sq, passArr)
+		bfs(stageFree, sfq, freeArr)
 	end
 
 	-- 4. Reservation: moving units keep their target tile, every new order
@@ -2991,6 +3193,14 @@ local function managerArmyMovement(country)
 			end
 		end
 		if not atWar then
+			if unitStage[unit] then
+				if stagePostSet then
+					if stagePostSet[i] then return nil end
+					local step = stepToField(i, stageFree, stageDist, -1)
+					if step then return step end
+				end
+				return nil
+			end
 			if guardPostSet then
 				if guardPostSet[i] then return nil end
 				local step = stepToField(i, guardFree, guardDist, -1)
@@ -3343,6 +3553,10 @@ local function managerNavy(country)
 		or { Transport = 5, Destroyer = 6, Submarine = 3, Battleship = 2, Carrier = 1 }
 	for _, role in ipairs(roleOrder) do
 		local cap = math.floor((baseCaps[role] or 0) * navyMult + 0.5)
+		if role == "Transport" then
+			local prepNow = not atWar and getPrepareTarget(country) ~= nil
+			if atWar or prepNow then cap = math.max(cap, atWar and 8 or 5) end
+		end
 		local have = roleCounts[role] or 0
 		if have < cap then
 			local shipType, tech = bestShipType(country, role)
@@ -3394,7 +3608,7 @@ local function managerNavy(country)
 					local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
 					if type(loaded) ~= "table" then loaded = {} end
 					if capacity > 0 and #loaded < capacity and atWar and loadsLeft > 0 then
-						if canCall("loadShip_" .. ship.Name, 8) then
+						if canCall("loadShip_" .. ship.Name, 3) then
 							fire(PortRemotes.LoadDivisionOnShip, ship)
 							markAction()
 							loadsLeft -= 1
@@ -3402,7 +3616,7 @@ local function managerNavy(country)
 					end
 				end
 			end
-			if atWar and canCall("exitFleet_" .. city.Name, 18) then
+			if atWar and canCall("exitFleet_" .. city.Name, 10) then
 				local ships = {}
 				local transports = 0
 				local warships = 0
@@ -3412,7 +3626,7 @@ local function managerNavy(country)
 						local capacity = getAttr(ship, "divisionCapacity", 0) or 0
 						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
-						if capacity > 0 and #loaded > 0 and transports < 2 then ships[#ships + 1] = ship; transports += 1
+						if capacity > 0 and #loaded > 0 and transports < 3 then ships[#ships + 1] = ship; transports += 1
 						elseif role ~= "Transport" and #ships < 6 then ships[#ships + 1] = ship; warships += 1 end
 					end
 				end
@@ -4199,7 +4413,16 @@ end
 local function setupEventHandlers()
 	pcall(function()
 		DiplomacyRemotes.AllianceRequestResponse.OnClientEvent:Connect(function(instance)
-			if instance then fire(DiplomacyRemotes.AllianceRequestResponse, instance, true); markAction() end
+			if not instance then return end
+			local me = getMyCountry()
+			local requester = instance
+			pcall(function()
+				if requester:IsA("ObjectValue") then requester = requester.Value or countryByName[requester.Name] end
+			end)
+			if me and requester and allianceRequestAllowed(me, requester) then
+				fire(DiplomacyRemotes.AllianceRequestResponse, requester, true)
+				markAction()
+			end
 		end)
 	end)
 	pcall(function()
@@ -5799,6 +6022,7 @@ local function buildGUI()
 		{ "Auto Missiles", "AutoMissiles" },
 		{ "Auto Daily", "AutoDaily" },
 		{ "Auto Alliance", "AutoAlliance" },
+		{ "Accept Alliances", "AutoAcceptAlliance" },
 		{ "Auto Defend Coast", "AutoDefendCoast" },
 		{ "Auto Hunt Fleets", "AutoHuntFleets" },
 		{ "Auto Save Research", "AutoSaveResearch" },
@@ -5893,8 +6117,8 @@ local function buildGUI()
 	end, function() return Config.TargetCountry end, function(v) Config.TargetCountry = v end, nextDip())
 	makeToggle(dipTab, "Prepare for War", function() return Config.PrepareWar ~= false end, function(v) Config.PrepareWar = v end, nextDip())
 	makeInfoCard(dipTab, "swords", "How the War Target works", "Tap Attack country to open the country list and use the search box to find a country quickly (or leave Auto). The bot justifies war on it, builds up its divisions until the army is stronger than the target, lines divisions up on the target's border and builds forts there. When the justification is ready and the army is big enough it declares war and attacks.", nextDip())
-	makeInfoCard(dipTab, "handshake", "Automated Diplomacy", "• Justifies wars and declares them as soon as the justification is ready\n• Accepts alliance offers and calls allies to war\n• Sends peace offers when losing\n• Forms countries when requirements are met\n• Runs operations: propaganda, party funding, coups", nextDip())
-	makeInfoCard(dipTab, "flag", "War Preparation", "With Prepare for War on (Diplomacy tab), the bot picks a target at peace, marches divisions to its border (or to the nearest coast when there is no land border), lines them up along the front, builds border forts, forward airfields and ships, and starts the war justification only when the army and staging are ready. With the switch off there is no preparation phase.", nextDip())
+	makeInfoCard(dipTab, "handshake", "Automated Diplomacy", "• Justifies wars and declares them as soon as the justification is ready\n• Accepts alliance offers when Accept Alliances is on (Auto tab), except from the war target or a country we are preparing against — and never allies the war target automatically\n• Calls allies to war\n• Sends peace offers when losing\n• Forms countries when requirements are met\n• Runs operations: propaganda, party funding, coups", nextDip())
+	makeInfoCard(dipTab, "flag", "War Preparation", "With Prepare for War on (Diplomacy tab), the bot picks a target at peace and lines most of the army (about 60%) along the target's border; the rest guard other fronts, with more guards next to stronger neighbours. It builds border forts, forward airfields and ships, and starts the war justification only when enough divisions are actually standing on the target border. With the switch off there is no preparation phase.", nextDip())
 
 	-- ========================================================================
 	-- Tab: Config
@@ -5940,7 +6164,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), spreads divisions over all our borders and coasts as guard posts (instead of marching everyone to one front), builds border forts, forward airfields and ships — and starts the war justification only when the army and guard posts are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War reserve guards all fronts: about a quarter of the divisions (at least one) stay spread along our borders and coasts instead of marching to the front", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), spreads divisions over all our borders and coasts as guard posts (instead of marching everyone to one front), builds border forts, forward airfields and ships — and starts the war justification only when the army and guard posts are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War preparation really stages the army: about 60% of divisions line up on the target's border before the justification starts, while the rest guard every other front — the stronger a neighbour, the more guard posts are placed on its border\n• Alliance requests no longer ruin the war target: offers from the target or a country being justified are ignored, Auto Alliance never targets them, and a new Accept Alliances switch (Auto tab) controls incoming offers\n• Transport ships are used much more often: up to 8 divisions embark, bigger transport cap, savings for transports, faster loading and port exits", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
