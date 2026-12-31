@@ -24,9 +24,10 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 - Landings send 2-4 divisions together and landed pairs attack as a squad
 - Multi-beach landings: loaded transports pick different enemy beaches — enemy cities and capitals are preferred, then shores far from the beaches already chosen, so fleets no longer all land on one coast
 - Airforce: researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war and during preparation (Air Share), gives priority to forward airfields near the front and strikes only air regions its planes can reach (units, cities, capitals, transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II
-- Preparation before war (Prepare for War switch in Auto tab): at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border — or to the nearest coast when there is no land border — lines them up along the front, builds border forts, forward airfields and ships; war justification starts only when the army and staging are ready
+- Preparation before war (Prepare for War switch in Diplomacy tab): at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border — or to the nearest coast when there is no land border — lines them up along the front, builds border forts, forward airfields and ships; war justification starts only when the army and staging are ready
 - War Target list shows only countries present on the current map; switch Prepare for War off to skip the preparation phase entirely
-- Divisions move at any time, not only at war: peacetime staging to the prepared front happens continuously
+- War reserve: about a quarter of the divisions (at least one) stay home as a reserve instead of marching to the front
+- Divisions move at any time, not only at war: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling
 - Navy: ports, loading transports, naval invasions, warship fleets hunting enemy fleets
 - Landing reaction: an enemy fleet with loaded transports next to our coast makes the nearest healthy divisions rush to defend the beach (`react=coast:<tile>xN` in debug)
 - Diplomacy: alliances, peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
