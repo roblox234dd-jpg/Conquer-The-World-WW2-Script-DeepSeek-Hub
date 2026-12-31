@@ -2768,10 +2768,10 @@ local function managerArmyMovement(country)
 		return groups
 	end
 
-	local function pickGuardPosts(groups, wantCount, excludeEnemy)
+	local function pickGuardPosts(groups, wantCount, excludeEnemy, excludeName)
 		local active, totalW = {}, 0
 		for _, g in ipairs(groups) do
-			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) then
+			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) and g.name ~= excludeName then
 				active[#active + 1] = g
 				totalW += g.weight
 			end
@@ -2837,6 +2837,7 @@ local function managerArmyMovement(country)
 
 	local enemyFields = {}
 	local enemyList = {}
+	local primaryEnemy = nil
 
 	if atWar then
 		-- 3a. Attack positions: passable tiles next to enemy land. The same pass
@@ -2929,20 +2930,41 @@ local function managerArmyMovement(country)
 		enemyList = reachableEnemies
 		powerSum = 0
 		for _, name in ipairs(enemyList) do powerSum += (enemyPower[name] or 1) end
+		-- Multiple wars: pick one primary enemy (the easiest nearby one) and
+		-- concentrate the strike force there, while the rest of the army guards
+		-- the other fronts. This avoids splitting the army into tiny groups.
+		primaryEnemy = enemyList[1]
+		if #enemyList > 1 then
+			local bestScore = math.huge
+			for _, name in ipairs(enemyList) do
+				local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
+				local divs = tonumber(getAttr(obj, "divisions", 1)) or 1
+				local tiles = tonumber(getAttr(obj, "tiles", getAttr(obj, "tileCount", 1))) or 1
+				local factories = tonumber(getAttr(obj, "factories", 0)) or 0
+				local strength = divs * 2 + tiles * 0.25 + factories * 1.5
+				local minDist = 1e9
+				for _, u in ipairs(ownUnits) do
+					local d = fieldDist(name, u.id)
+					if d < minDist then minDist = d end
+				end
+				local score = strength + math.min(minDist, 50) * 0.3
+				if score < bestScore then bestScore = score; primaryEnemy = name end
+			end
+		end
 		local total = #ownUnits
 		BotStatus.warPlan = ""
 		if total > 0 then
-			-- Guards scale with neighbour strength: the stronger the neighbours,
-			-- the larger the reserve and the more guard posts on their borders.
+			-- Guards scale with neighbour strength, but the primary enemy does
+			-- not inflate the reserve: its front is covered by attackers.
 			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
 			local groups = getGuardGroups(guardKey)
 			local myPower = math.max(1, countryPower(country))
 			local maxNeighborPower = 0
 			for _, g in ipairs(groups) do
-				if g.name ~= "coast" and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
+				if g.name ~= "coast" and g.name ~= primaryEnemy and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
 			end
 			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
-			local guardShare = math.clamp(0.2 + 0.35 * ratio, 0.2, 0.55)
+			local guardShare = math.clamp(0.2 + 0.3 * ratio, 0.2, 0.45)
 			local embarkedNow = 0
 			for _, u in ipairs(ownUnits) do
 				if embarkGoal[u.model] ~= nil then embarkedNow += 1 end
@@ -2952,9 +2974,9 @@ local function managerArmyMovement(country)
 				reserveCount = math.max(0, total - embarkedNow)
 			elseif total >= 6 then
 				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
-				if reserveCount > total - embarkedNow - 2 then reserveCount = math.max(0, total - embarkedNow - 2) end
+				if reserveCount > total - embarkedNow - 3 then reserveCount = math.max(0, total - embarkedNow - 3) end
 			end
-			local _, postSet = pickGuardPosts(groups, reserveCount, true)
+			local _, postSet = pickGuardPosts(groups, reserveCount, false, primaryEnemy)
 			guardPostSet = next(postSet) ~= nil and postSet or nil
 			local reserveSet = {}
 			if reserveCount > 0 then
@@ -2983,23 +3005,16 @@ local function managerArmyMovement(country)
 			local frontTotal = math.max(0, total - reserveCount - embarkedNow)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
-			if frontTotal > 0 then
-				local remain = frontTotal
-				for _, name in ipairs(enemyList) do
-					if remain > 0 then quota[name] = 1; remain -= 1 end
+			if frontTotal > 0 and #enemyList > 0 and primaryEnemy then
+				local others = math.max(0, #enemyList - 1)
+				local secEach = 0
+				if others > 0 and frontTotal >= 10 then
+					secEach = math.min(3, math.floor(frontTotal * 0.2 / others + 0.5))
+					if secEach * others > frontTotal - 1 then secEach = math.max(0, math.floor((frontTotal - 1) / others)) end
 				end
-				if remain > 0 and powerSum > 0 then
-					local given = 0
-					for idx, name in ipairs(enemyList) do
-						local extra
-						if idx == #enemyList then
-							extra = remain - given
-						else
-							extra = math.floor(remain * enemyPower[name] / powerSum + 0.5)
-							extra = math.min(extra, remain - given)
-						end
-						if extra > 0 then quota[name] += extra; given += extra end
-					end
+				for _, name in ipairs(enemyList) do
+					if name == primaryEnemy then quota[name] = math.max(1, frontTotal - secEach * others)
+					else quota[name] = secEach end
 				end
 			end
 			local prevAssign = {}
@@ -3026,13 +3041,6 @@ local function managerArmyMovement(country)
 							if d < bestD then bestD = d; bestName = name end
 						end
 					end
-					if not bestName then
-						bestD = 1e8
-						for _, name in ipairs(enemyList) do
-							local d = fieldDist(name, u.id)
-							if d < bestD then bestD = d; bestName = name end
-						end
-					end
 					if bestName then
 						assign[u.model] = bestName
 						counts[bestName] += 1
@@ -3049,7 +3057,7 @@ local function managerArmyMovement(country)
 			if unassigned > 0 then
 				local finalReserve = 0
 				for _ in pairs(reserveSet) do finalReserve += 1 end
-				local _, newPostSet = pickGuardPosts(groups, finalReserve, true)
+				local _, newPostSet = pickGuardPosts(groups, finalReserve, false, primaryEnemy)
 				guardPostSet = next(newPostSet) ~= nil and newPostSet or nil
 				table.clear(unitReserve)
 				for m in pairs(reserveSet) do unitReserve[m] = true end
@@ -3262,8 +3270,9 @@ local function managerArmyMovement(country)
 				local defModel = enemyModelOn[n]
 				local defHp = tonumber(getAttr(defModel, "health", 100)) or 100
 				local nearest = 1e9
+				local tileEnemy = enemyOfTile[n]
 				for _, u in ipairs(ownUnits) do
-					if u.hp > 30 and not defendGoal[u.model] and not embarkGoal[u.model] then
+					if u.hp > 30 and not defendGoal[u.model] and not embarkGoal[u.model] and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == tileEnemy) then
 						local d = (u.tile.Position - tileOf[n].Position).Magnitude
 						if d < nearest then nearest = d end
 					end
@@ -3274,6 +3283,7 @@ local function managerArmyMovement(country)
 					score += priorityTiles[n] or 0
 					if getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
 					score -= nearest * 0.2
+					if primaryEnemy and tileEnemy ~= primaryEnemy then score -= 220 end
 					local sticky = 0
 					for _, u in ipairs(ownUnits) do
 						if squadAssign[u.model] == n then sticky += 1 end
@@ -3295,8 +3305,9 @@ local function managerArmyMovement(country)
 		for _, c in ipairs(candidates) do
 			if picked >= maxTargets then break end
 			local members, used = {}, {}
+			local cEnemy = enemyOfTile[c.id]
 			for _, u in ipairs(ownUnits) do
-				if not assigned[u.model] and not unitReserve[u.model] and u.hp > 30 and squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" then
+				if not assigned[u.model] and not unitReserve[u.model] and u.hp > 30 and squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == cEnemy) then
 					local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 					if d < 170 then members[#members + 1] = u; used[u.model] = true end
 				end
@@ -3304,7 +3315,7 @@ local function managerArmyMovement(country)
 			if #members < squadSize then
 				local units = {}
 				for _, u in ipairs(ownUnits) do
-					if not assigned[u.model] and not used[u.model] and not unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" then
+					if not assigned[u.model] and not used[u.model] and not unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (unitWarTarget[u.model] == nil or unitWarTarget[u.model] == cEnemy) then
 						local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 						if d < 150 then units[#units + 1] = { u = u, d = d } end
 					end
