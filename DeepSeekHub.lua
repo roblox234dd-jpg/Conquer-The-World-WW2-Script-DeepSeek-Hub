@@ -138,7 +138,7 @@ function DeepSeekBootUI(text)
 			lbl.Position = UDim2.new(0, 10, 0, 0)
 			lbl.BackgroundTransparency = 1
 			lbl.TextColor3 = Color3.fromRGB(230, 236, 255)
-			lbl.Font = Enum.Font.GothamMedium
+			lbl.Font = Enum.Font.GothamBold
 			lbl.TextSize = 13
 			lbl.TextWrapped = true
 			lbl.Text = text or "DeepSeek Hub: loading..."
@@ -161,7 +161,10 @@ end
 
 function DeepSeekTouchOnly()
 	local okP, pref = pcall(function() return UserInputService.PreferredInput end)
-	if okP and pref == Enum.PreferredInput.Touch then return true end
+	if okP and pref ~= nil then
+		local okT, isTouch = pcall(function() return pref == Enum.PreferredInput.Touch end)
+		if okT and isTouch then return true end
+	end
 	return UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 end
 
@@ -267,6 +270,46 @@ end
 
 local function now()
 	return Workspace:GetServerTimeNow()
+end
+
+function DeepSeekWriteFile(path, data)
+	local fns = { writefile, write_file }
+	for _, fn in ipairs(fns) do
+		if type(fn) == "function" then
+			local ok = pcall(fn, path, data)
+			if ok then return true end
+		end
+	end
+	return false
+end
+
+function DeepSeekReadFile(path)
+	local fns = { readfile, read_file }
+	for _, fn in ipairs(fns) do
+		if type(fn) == "function" then
+			local ok, data = pcall(fn, path)
+			if ok and type(data) == "string" then return data end
+		end
+	end
+	return nil
+end
+
+function DeepSeekFileExists(path)
+	local fns = { isfile, file_exists }
+	for _, fn in ipairs(fns) do
+		if type(fn) == "function" then
+			local ok, res = pcall(fn, path)
+			if ok then return res == true end
+		end
+	end
+	return false
+end
+
+function DeepSeekProtectGui(sg)
+	pcall(function()
+		if type(syn) == "table" and type(syn.protect_gui) == "function" then syn.protect_gui(sg); return end
+		if type(protect_gui) == "function" then protect_gui(sg); return end
+	end)
 end
 
 local lastCall = { diplo = { botDeclaredAt = {}, userStartedWars = {}, pendingAllianceRequests = {}, lastAllies = {}, botAllianceAskedAt = {} } }
@@ -416,8 +459,7 @@ local function saveConfig()
 	syncPresetOverrides()
 	local ok, data = pcall(function() return HttpService:JSONEncode(Config) end)
 	if not ok then return false end
-	if type(writefile) == "function" then
-		pcall(writefile, CONFIG_FILE, data)
+	if DeepSeekWriteFile(CONFIG_FILE, data) then
 		for _, fn in pairs(presetCardRefreshers) do pcall(fn) end
 		return true
 	end
@@ -425,13 +467,12 @@ local function saveConfig()
 end
 
 local function loadConfig()
-	if type(readfile) ~= "function" then return false end
-	if type(isfile) == "function" then
-		local okFile, exists = pcall(isfile, CONFIG_FILE)
-		if okFile and not exists then return false end
+	if type(readfile) ~= "function" and type(read_file) ~= "function" then return false end
+	if type(isfile) == "function" or type(file_exists) == "function" then
+		if not DeepSeekFileExists(CONFIG_FILE) then return false end
 	end
-	local ok, data = pcall(readfile, CONFIG_FILE)
-	if not ok or type(data) ~= "string" then return false end
+	local data = DeepSeekReadFile(CONFIG_FILE)
+	if type(data) ~= "string" then return false end
 	local ok2, tbl = pcall(function() return HttpService:JSONDecode(data) end)
 	if ok2 and type(tbl) == "table" then
 		local hadRespect = type(tbl.RespectManualDiplomacy) == "boolean"
@@ -5295,7 +5336,7 @@ end
 local FONTS = {
 	bold = pickFont("BuilderSansBold", Enum.Font.GothamBold),
 	semi = pickFont("BuilderSansSemiBold", Enum.Font.GothamBold),
-	med  = pickFont("BuilderSansMedium", Enum.Font.GothamMedium),
+	med  = pickFont("BuilderSansMedium", Enum.Font.GothamBold),
 	reg  = pickFont("BuilderSans", Enum.Font.Gotham),
 }
 
@@ -5360,6 +5401,7 @@ local function buildGUI()
 	screenGui.IgnoreGuiInset = true
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screenGui.DisplayOrder = 999999
+	DeepSeekProtectGui(screenGui)
 	screenGui.Parent = playerGui
 
 	local host = Instance.new("Frame")
@@ -7139,7 +7181,7 @@ function DeepSeekShowError(message)
 		lbl.Position = UDim2.new(0, 10, 0, 10)
 		lbl.BackgroundTransparency = 1
 		lbl.TextColor3 = Color3.fromRGB(255, 140, 140)
-		lbl.Font = Enum.Font.GothamMedium
+		lbl.Font = Enum.Font.GothamBold
 		lbl.TextSize = 12
 		lbl.TextWrapped = true
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
