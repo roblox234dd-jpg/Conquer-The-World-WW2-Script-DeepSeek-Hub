@@ -80,8 +80,9 @@ if type(GENV) ~= "table" then GENV = _G end
 if type(GENV) ~= "table" then GENV = {} end
 local okGen, gen = pcall(function() return (tonumber(GENV.AutoGameGen) or 0) + 1 end)
 local MY_GEN = okGen and gen or 1
-pcall(function() GENV.AutoGameGen = MY_GEN end)
+DeepSeekGenSetOk = pcall(function() GENV.AutoGameGen = MY_GEN end)
 local function isCurrentGeneration()
+	if DeepSeekGenSetOk == false then return true end
 	local ok, cur = pcall(function() return GENV.AutoGameGen end)
 	if not ok or cur == nil then return true end
 	return cur == MY_GEN
