@@ -1,46 +1,46 @@
 # DeepSeek Hub V1
 
-Открытый (open source) авто-бот для Roblox-игры **Conquer The World** (WW2 / Modern / любая карта). Скрипт сам выбирает страну, развивает экономику, армию, флот, науку и дипломатию, ведёт войны и реагирует на угрозы.
+Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Modern / any map). It picks a country, manages economy, army, navy, research and diplomacy, fights wars and reacts to threats on its own.
 
-## Запуск (loadscript)
+## Loadscript
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua"))()
 ```
 
-Зеркало (CDN jsDelivr), если raw GitHub не открывается:
+Mirror (jsDelivr CDN), in case raw GitHub is blocked:
 
 ```lua
 loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua"))()
 ```
 
-## Что умеет
+## Features
 
-- Автовыбор страны, экономика, производство, исследования (копит на самый дешёвый доступный тех)
-- Армия: найм, группы, генералы, движение дивизий, атака и захват клеток
-- Флот: порты, погрузка десанта, морские вторжения, охота военными кораблями на вражеские флоты
-- Реакция на десант: вражеский флот с погруженными транспортами у нашего берега → ближайшие здоровые дивизии бегут защищать пляж (`react=coast:<клетка>xN` в debug)
-- Дипломатия: союзы, мир, обоснование и объявление войны, цель войны (список стран с поиском), подготовка к войне (стягивание дивизий к границе, форты)
-- Стабильность: Crackdown, пропаганда, защита от гражданской войны и безопасное авто-подчинение (puppet)
-- Меню на английском с иконками Lucide: вкладки Auto / General / Economy / Military / Diplomacy / Config / About; сворачиваемая и перетаскиваемая мини-панель для телефонов
-- Пресеты в Auto: Classic, Normal, Aggressive, Money, Naval — применяются одним нажатием; каждый пресет запоминает ваши изменения (кнопка Reset preset edits в Config сбрасывает правки)
-- Тумблеры модулей: что бот делает автоматически, включая Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
+- Auto country selection, economy, production and research (saves up for the cheapest available technology)
+- Army: recruitment, groups, generals, division movement, attacks and tile capture
+- Navy: ports, loading transports, naval invasions, warship fleets hunting enemy fleets
+- Landing reaction: an enemy fleet with loaded transports next to our coast makes the nearest healthy divisions rush to defend the beach (`react=coast:<tile>xN` in debug)
+- Diplomacy: alliances, peace, war justification and declaration, war target (searchable country list), war preparation (staging on the target border, border forts)
+- Stability: Crackdown, propaganda, protection from civil war and safe puppet handling
+- English menu with Lucide icons: tabs Auto / General / Economy / Military / Diplomacy / Config / About; collapsible draggable mini bar for phones
+- Auto tab presets: Classic, Normal, Aggressive, Money, Naval — one tap applies all settings; every preset remembers your edits (Reset preset edits in Config restores defaults)
+- Module switches: choose what the bot does automatically, including Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
 
-## Настройки
+## Settings
 
-- Конфиг хранится в `DeepSeekHubConfig.json` и сохраняется автоматически при изменении настроек.
-- Вкладка Config: Save config / Load config / Reset to preset / Reset preset edits.
-- War Target: вкладка Diplomacy → Attack country → откроется список стран с поиском (или Auto).
+- Config is stored in `DeepSeekHubConfig.json` and saved automatically when you change a setting.
+- Config tab: Save config / Load config / Reset to preset / Reset preset edits.
+- War Target: Diplomacy tab → Attack country → opens a country list with search (or Auto).
 
-## Отладка
+## Debug
 
-- `Workspace.AutoGameDebug` — строка статуса бота (страна, деньги, действия, staging, war, target, react и т.д.).
-- `Workspace.AutoGamePerf` — время тика по менеджерам.
+- `Workspace.AutoGameDebug` — status line (country, money, actions, staging, war, target, react, etc.)
+- `Workspace.AutoGamePerf` — per-manager tick time
 
-## Лицензия
+## License
 
-MIT (см. [LICENSE](LICENSE)). Иконки — [Lucide](https://lucide.dev), ISC License, бесплатно для личного и коммерческого использования.
+MIT (see [LICENSE](LICENSE)). Icons by [Lucide](https://lucide.dev), ISC License, free for personal and commercial use.
 
-## Автор
+## Author
 
 roblox234dd-jpg
