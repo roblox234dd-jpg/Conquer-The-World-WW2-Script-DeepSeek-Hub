@@ -1,0 +1,65 @@
+# ScriptBlox listing — DeepSeek Hub V1
+
+## Script Title (max 60)
+DeepSeek Hub V1 - AutoGame for Conquer The World
+
+## Display Name (max 40)
+DeepSeek Hub V1
+
+## Description (max 3500)
+See `parts/scriptblox_description.md` (same text as below).
+
+## Script field (paste this)
+```lua
+local urls = {
+    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua",
+}
+local src
+for _, url in ipairs(urls) do
+    local ok, res = pcall(function() return game:HttpGet(url) end)
+    if ok and type(res) == "string" and #res > 1000 then src = res break end
+end
+if not src then error("DeepSeek Hub: failed to download script") end
+local fn = loadstring or load
+fn(src)()
+```
+
+## Thumbnail
+`thumbnail.png` — 1280x720 (16:9).
+
+---
+
+# DeepSeek Hub V1 — AutoGame for Conquer The World
+
+Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any map). One loadstring, full English menu with Lucide icons, works on PC and mobile executors.
+
+## Features
+- **Auto country** — picks a free country and starts playing
+- **Economy & production** — budget control, factories, army production, consumer goods
+- **Research** — auto-picks techs and raises the profit target to save up for the cheapest available technology
+- **Army** — recruitment, army groups, generals, smart division movement: attacks, captures tiles, re-routes mid-move, stages on the border before war
+- **Navy & landings** — builds ships, loads divisions onto transports, sails and lands on enemy coasts; warships hunt enemy fleets when stronger (1.15x power margin)
+- **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
+- **Diplomacy** — alliances, peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
+- **War Target** — Diplomacy tab → "Attack country" → searchable country list; the bot justifies war, builds up divisions, stages on the border, builds forts and attacks when ready
+- **Presets** — Classic, Normal, Aggressive, Money, Naval: one tap applies ready settings; every preset remembers your edits (Reset preset edits in Config)
+- **Full control** — toggle any module (Auto Army, Auto Navy, Auto Research, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research, ...) and tune every slider in the menu
+- **Phone friendly UI** — English interface with a collapsible draggable mini bar
+- **Config** — auto-saved to DeepSeekHubConfig.json (when the executor supports file API)
+
+## Loadscript
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua"))()
+```
+Mirror (jsDelivr):
+```lua
+loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua"))()
+```
+
+## Compatibility
+Works on PC & mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar). No external dependencies, single file, plain Lua/Luau. Icons fall back to text glyphs if the executor has no getcustomasset; config works with or without file APIs.
+
+## Links
+- GitHub (open source, MIT): https://github.com/roblox234dd-jpg/DeepSeekHub
+- Debug: Workspace.AutoGameDebug / Workspace.AutoGamePerf
