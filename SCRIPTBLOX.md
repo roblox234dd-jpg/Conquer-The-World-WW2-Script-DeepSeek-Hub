@@ -45,7 +45,7 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **War Target** — Diplomacy tab → "Attack country" → searchable country list; the bot justifies war, builds up divisions, stages on the border, builds forts and attacks when ready
 - **Presets** — Classic, Normal, Aggressive, Money, Naval: one tap applies ready settings; every preset remembers your edits (Reset preset edits in Config)
 - **Full control** — toggle any module (Auto Army, Auto Navy, Auto Research, Auto Defend Coast, Auto Hunt Fleets, Auto Save Research, ...) and tune every slider in the menu
-- **Phone friendly UI** — English interface with a collapsible draggable mini bar
+- **Phone friendly UI** — English interface with a collapsible draggable mini bar; mobile layout with horizontal tab bar, compact rows, 2-column grids and a resize grip in the bottom-right corner; drag the panel only by the grip handle so titles and buttons stay clickable
 - **Config** — auto-saved to DeepSeekHubConfig.json (when the executor supports file API)
 
 ## Loadscript
