@@ -2493,11 +2493,7 @@ local function managerArmyMovement(country)
 	if atWar then
 		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
 	else
-		if #stagingList == 0 then
-			BotStatus.staging = ""
-			return
-		end
-		BotStatus.staging = table.concat(stagingList, ", ")
+		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
 	end
 
 	local myColor = getAttr(country, "color")
@@ -3031,7 +3027,7 @@ local function managerArmyMovement(country)
 			local myPower = math.max(1, countryPower(country))
 			local maxNeighborPower = 0
 			for _, g in ipairs(groups) do
-				if g.name ~= "coast" and g.name ~= primaryEnemy and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
+				if g.name ~= "coast" and not enemySet[g.name] and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
 			end
 			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
 			local guardShare = math.clamp(0.2 + 0.3 * ratio, 0.2, 0.45)
@@ -3046,7 +3042,7 @@ local function managerArmyMovement(country)
 				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
 				if reserveCount > total - embarkedNow - 3 then reserveCount = math.max(0, total - embarkedNow - 3) end
 			end
-			local _, postSet = pickGuardPosts(groups, reserveCount, false, primaryEnemy)
+			local _, postSet = pickGuardPosts(groups, reserveCount, true)
 			guardPostSet = next(postSet) ~= nil and postSet or nil
 			local reserveSet = {}
 			if reserveCount > 0 then
@@ -3075,16 +3071,39 @@ local function managerArmyMovement(country)
 			local frontTotal = math.max(0, total - reserveCount - embarkedNow)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
-			if frontTotal > 0 and #enemyList > 0 and primaryEnemy then
-				local others = math.max(0, #enemyList - 1)
-				local secEach = 0
-				if others > 0 and frontTotal >= 10 then
-					secEach = math.min(3, math.floor(frontTotal * 0.2 / others + 0.5))
-					if secEach * others > frontTotal - 1 then secEach = math.max(0, math.floor((frontTotal - 1) / others)) end
-				end
+			if frontTotal > 0 and #enemyList > 0 then
+				local weights, totalWeight = {}, 0
 				for _, name in ipairs(enemyList) do
-					if name == primaryEnemy then quota[name] = math.max(1, frontTotal - secEach * others)
-					else quota[name] = secEach end
+					local w = math.max(1, enemyPower[name] or 1)
+					weights[name] = w
+					totalWeight += w
+				end
+				local remain = frontTotal
+				if remain >= #enemyList then
+					for _, name in ipairs(enemyList) do quota[name] = 1 end
+					remain -= #enemyList
+				end
+				if remain > 0 and totalWeight > 0 then
+					local rema, given = {}, 0
+					for _, name in ipairs(enemyList) do
+						local share = remain * weights[name] / totalWeight
+						local base = math.floor(share)
+						quota[name] += base
+						given += base
+						rema[name] = share - base
+					end
+					local order = {}
+					for _, name in ipairs(enemyList) do order[#order + 1] = name end
+					table.sort(order, function(a, b)
+						if rema[a] ~= rema[b] then return rema[a] > rema[b] end
+						if weights[a] ~= weights[b] then return weights[a] > weights[b] end
+						return a < b
+					end)
+					local leftover = remain - given
+					for k = 1, leftover do
+						local name = order[((k - 1) % #order) + 1]
+						quota[name] += 1
+					end
 				end
 			end
 			local prevAssign = {}
@@ -3127,7 +3146,7 @@ local function managerArmyMovement(country)
 			if unassigned > 0 then
 				local finalReserve = 0
 				for _ in pairs(reserveSet) do finalReserve += 1 end
-				local _, newPostSet = pickGuardPosts(groups, finalReserve, false, primaryEnemy)
+				local _, newPostSet = pickGuardPosts(groups, finalReserve, true)
 				guardPostSet = next(newPostSet) ~= nil and newPostSet or nil
 				table.clear(unitReserve)
 				for m in pairs(reserveSet) do unitReserve[m] = true end
@@ -3353,7 +3372,6 @@ local function managerArmyMovement(country)
 					score += priorityTiles[n] or 0
 					if getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
 					score -= nearest * 0.2
-					if primaryEnemy and tileEnemy ~= primaryEnemy then score -= 220 end
 					local sticky = 0
 					for _, u in ipairs(ownUnits) do
 						if squadAssign[u.model] == n then sticky += 1 end
