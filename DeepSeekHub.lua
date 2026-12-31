@@ -544,6 +544,40 @@ local function refreshCountryMaps()
 	end
 end
 
+DeepSeekCountryAliases = {
+	["united kingdom"] = { "britain", "british", "uk", "u.k.", "great britain", "england", "британия", "британская", "англия", "великобритания" },
+	["united states"] = { "usa", "u.s.a.", "us", "america", "сша", "америка", "соединенные штаты" },
+	["german reich"] = { "germany", "германия", "рейх", "третий рейх" },
+	["ussr"] = { "russia", "soviet union", "soviet", "ссср", "россия", "советский союз" },
+	["turkey"] = { "turkiye", "türkiye", "турция" },
+	["democratic spain"] = { "spain", "испания" },
+	["mandate of palestine"] = { "palestine", "палестина" },
+	["central arabia"] = { "saudi arabia", "саудовская аравия" },
+}
+
+function DeepSeekCountryMatches(name, query)
+	if query == nil or query == "" then return true end
+	local q = string.lower(tostring(query))
+	local n = string.lower(tostring(name))
+	if string.find(n, q, 1, true) ~= nil then return true end
+	local aliases = DeepSeekCountryAliases[n]
+	if aliases then
+		for _, a in ipairs(aliases) do
+			if string.find(a, q, 1, true) ~= nil or string.find(q, a, 1, true) ~= nil then return true end
+		end
+	end
+	return false
+end
+
+function DeepSeekResolveCountry(name)
+	if type(name) ~= "string" or name == "" then return nil end
+	if countryByName[name] then return name end
+	for candidate in pairs(countryByName) do
+		if DeepSeekCountryMatches(candidate, name) then return candidate end
+	end
+	return nil
+end
+
 local tileHexMemo = setmetatable({}, { __mode = "k" })
 local function tileColorHex(tile)
 	if not tile then return "" end
@@ -1585,6 +1619,10 @@ local function getTargetCountry(country)
 	local name = Config.TargetCountry
 	if type(name) ~= "string" or name == "" then return nil end
 	local obj = countryByName[name]
+	if not obj then
+		local resolved = DeepSeekResolveCountry(name)
+		if resolved then name = resolved; obj = countryByName[name] end
+	end
 	if not obj or obj == country or getAttr(obj, "isDead") == true then return nil end
 	if (getAttr(obj, "tileCount", 0) or 0) <= 0 then return nil end
 	if isFriendlyName(country, name) then return nil end
@@ -1595,6 +1633,10 @@ local function explicitTargetIsFriendly(country)
 	local raw = Config.TargetCountry
 	if type(raw) ~= "string" or raw == "" or raw == "Auto" then return false end
 	local obj = countryByName[raw]
+	if not obj then
+		local resolved = DeepSeekResolveCountry(raw)
+		if resolved then raw = resolved; obj = countryByName[raw] end
+	end
 	if not obj or obj == country then return false end
 	return isFriendlyName(country, raw)
 end
@@ -2930,9 +2972,20 @@ local function managerArmyMovement(country)
 		enemyList = reachableEnemies
 		powerSum = 0
 		for _, name in ipairs(enemyList) do powerSum += (enemyPower[name] or 1) end
-		-- Multiple wars: pick one primary enemy (the easiest nearby one) and
-		-- concentrate the strike force there, while the rest of the army guards
-		-- the other fronts. This avoids splitting the army into tiny groups.
+		-- Multiple wars: pick one primary enemy (the easiest nearby one with a
+		-- direct land border first) and concentrate the strike force there, while
+		-- the rest of the army guards the other fronts.
+		local ownBorder = {}
+		for _, name in ipairs(enemyList) do
+			local cnt = 0
+			local set = seeds[name]
+			if set then
+				for seed in pairs(set) do
+					if hexOf[seed] == myHex then cnt += 1 end
+				end
+			end
+			ownBorder[name] = cnt
+		end
 		primaryEnemy = enemyList[1]
 		if #enemyList > 1 then
 			local bestScore = math.huge
@@ -2948,6 +3001,7 @@ local function managerArmyMovement(country)
 					if d < minDist then minDist = d end
 				end
 				local score = strength + math.min(minDist, 50) * 0.3
+				if (ownBorder[name] or 0) > 0 then score -= 1000 + math.min(ownBorder[name], 50) * 2 end
 				if score < bestScore then bestScore = score; primaryEnemy = name end
 			end
 		end
@@ -6052,7 +6106,7 @@ local function buildGUI()
 					local curName = (cur == nil or cur == "") and "Auto" or tostring(cur)
 					local idx = 0
 					for _, name in ipairs(options) do
-						if query == "" or string.find(string.lower(name), query, 1, true) ~= nil then
+						if query == "" or DeepSeekCountryMatches(name, query) then
 							idx += 1
 							local selected = (name == curName)
 							local rb = Instance.new("TextButton")
