@@ -1221,7 +1221,7 @@ local function budgetAdjustedWeights(country, weights)
 		if item ~= cg then othersSum += w end
 	end
 	if Config.ResearchFocus then
-		local focusShare = MAX_CG_SHARE
+		local focusShare = 0.85
 		local focusAdjusted = {}
 		for item, w in pairs(weights) do
 			if item ~= cg then focusAdjusted[item] = othersSum > 0 and (w / othersSum * (1 - focusShare)) or 0 end
@@ -1481,6 +1481,10 @@ local function focusScore(focus)
 	for _, keyword in ipairs(FOCUS_KEYWORDS) do
 		if string.find(text, string.lower(keyword), 1, true) then score += 1 end
 	end
+	if Config.ResearchFocus then
+		if string.find(text, "research speed", 1, true) then score += 80
+		elseif string.find(text, "research", 1, true) then score += 25 end
+	end
 	score -= (DSHUtil.getAttr(focus, "ppCost", 0) or 0) / 200
 	return score
 end
@@ -1549,6 +1553,29 @@ local function managerGovernment(country)
 	end
 	if not DSHUtil.canCall("focusStart", 4) then return end
 	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
+	if Config.ResearchFocus then
+		local reserve = 10 + stabilityPPReserve(country)
+		for _, focus in ipairs(focuses:GetChildren()) do
+			if focus:IsA("ObjectValue") and DSHUtil.getAttr(focus, "progress", 0) < 1 then
+				local lines = DSHUtil.jdec(DSHUtil.getAttr(focus, "effectLines"), nil)
+				local ftext = string.lower(tostring(focus.Name))
+				if type(lines) == "table" then for _, line in ipairs(lines) do ftext = ftext .. " " .. string.lower(tostring(line)) end end
+				if string.find(ftext, "research speed", 1, true) then
+					local required = DSHUtil.jdec(DSHUtil.getAttr(focus, "required"), {})
+					local ok = true
+					for _, reqName in ipairs(required) do
+						local reqFocus = focuses:FindFirstChild(reqName)
+						if not reqFocus or DSHUtil.getAttr(reqFocus, "progress", 0) ~= 1 then ok = false; break end
+					end
+					if ok then
+						local cost = DSHUtil.getAttr(focus, "ppCost", 0) or 0
+						if pp >= cost + reserve then DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStartFocus, focus); DSHUtil.markAction() end
+						return
+					end
+				end
+			end
+		end
+	end
 	local best, bestScore = nil, -math.huge
 	for _, focus in ipairs(focuses:GetChildren()) do
 		if focus:IsA("ObjectValue") and DSHUtil.getAttr(focus, "progress", 0) < 1 then
@@ -1596,7 +1623,10 @@ local function managerPolicies(country)
 	end
 	local conscription = active.Conscription
 	-- Conscription laws cost stability: only escalate when the country is calm.
-	if conscription ~= "Total" and atWar and stability >= 52 and pp >= 200 + reserve then tryEnact("Conscription", "Total")
+	if Config.ResearchFocus then
+		if conscription ~= "Extensive" and conscription ~= "Total" and stability >= 44 and pp >= 100 + reserve then tryEnact("Conscription", "Extensive")
+		elseif conscription ~= "Limited" and conscription ~= "Extensive" and conscription ~= "Total" and pp >= 50 + reserve then tryEnact("Conscription", "Limited") end
+	elseif conscription ~= "Total" and atWar and stability >= 52 and pp >= 200 + reserve then tryEnact("Conscription", "Total")
 	elseif conscription ~= "Extensive" and conscription ~= "Total" and stability >= 44 and pp >= 100 + reserve then tryEnact("Conscription", "Extensive")
 	elseif conscription ~= "Limited" and conscription ~= "Extensive" and conscription ~= "Total" and pp >= 50 + reserve then tryEnact("Conscription", "Limited") end
 	if atWar and stability >= 40 then
