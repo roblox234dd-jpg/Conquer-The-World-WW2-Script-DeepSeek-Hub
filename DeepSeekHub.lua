@@ -2652,6 +2652,7 @@ local function managerArmyMovement(country)
 	local embarkPorts = {}
 	local portNames = {}
 	BotStatus.embark = ""
+	lastCall.embarkPorts = {}
 	if atWar then
 		local hasCoastalEnemy = false
 		for _, i in ipairs(landIdx) do
@@ -2717,7 +2718,7 @@ local function managerArmyMovement(country)
 			for _, p in ipairs(embarkPorts) do
 				if p.freeCap > 0 and totalAssigned < available then
 					local assigned = assignedByPort[p.name] or 0
-					local want = math.min(p.freeCap - assigned, available - totalAssigned, math.max(0, 8 - assigned))
+					local want = math.min(p.freeCap - assigned, available - totalAssigned, math.max(0, 12 - assigned))
 					if want > 0 then
 						local portPos = tileOf[p.id].Position
 						local candidates = {}
@@ -2748,7 +2749,10 @@ local function managerArmyMovement(country)
 			for _, p in ipairs(embarkPorts) do
 				local c = 0
 				for _, u in ipairs(ownUnits) do if embarkGoal[u.model] == p.name then c += 1 end end
-				if c > 0 then names[#names + 1] = tostring(c) .. "->" .. p.name end
+				if c > 0 then
+					names[#names + 1] = tostring(c) .. "->" .. p.name
+					lastCall.embarkPorts[p.name] = true
+				end
 			end
 			BotStatus.embark = table.concat(names, ",")
 		end
@@ -3940,7 +3944,7 @@ local function managerNavy(country)
 					end
 				end
 			end
-			local emptyDocked = 0
+			local freeDocked, emptyDocked = 0, 0
 			for _, ship in ipairs(docked:GetChildren()) do
 				if ship:IsA("ObjectValue") then
 					local capacity = getAttr(ship, "divisionCapacity", 0) or 0
@@ -3948,6 +3952,7 @@ local function managerNavy(country)
 						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
 						if #loaded == 0 then emptyDocked += 1 end
+						if #loaded < capacity then freeDocked += (capacity - #loaded) end
 					end
 				end
 			end
@@ -3961,20 +3966,21 @@ local function managerNavy(country)
 						local capacity = getAttr(ship, "divisionCapacity", 0) or 0
 						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
 						if type(loaded) ~= "table" then loaded = {} end
-						if capacity > 0 and #loaded > 0 and transports < 3 then ships[#ships + 1] = ship; transports += 1
+						if capacity > 0 and #loaded > 0 and transports < 5 then ships[#ships + 1] = ship; transports += 1
 						elseif role ~= "Transport" and #ships < 6 then ships[#ships + 1] = ship; warships += 1 end
 					end
 				end
 				if #ships >= 1 and (transports >= 1 or warships >= 2) then
 					local waitForLoad = false
-					if emptyDocked > 0 and transports >= 1 then
+					local incoming = lastCall.embarkPorts and lastCall.embarkPorts[tostring(cityTileName or "")] == true
+					if freeDocked > 0 and transports >= 1 and (cityTroops > 0 or emptyDocked > 0 or incoming) then
 						lastCall.exitWaitAt = lastCall.exitWaitAt or {}
 						local nowT = os.clock()
 						local started = lastCall.exitWaitAt[city.Name]
 						if not started then
 							lastCall.exitWaitAt[city.Name] = nowT
 							waitForLoad = true
-						elseif (nowT - started) < 45 then
+						elseif (nowT - started) < 60 then
 							waitForLoad = true
 						end
 					end
@@ -4195,7 +4201,7 @@ local function managerFleets(country)
 					tries += 1
 					if tries > 30 then break end
 					local p = findNavalPath(currentTile, tile, allowed)
-					if p and #p >= 2 and #p < 100 then path = p; targetTile = tile; break end
+					if p and #p >= 2 and #p < 250 then path = p; targetTile = tile; break end
 				end
 				if targetTile then usedLandings[targetTile] = true end
 				if not path then
@@ -4206,7 +4212,7 @@ local function managerFleets(country)
 					end
 					if best and best ~= currentTile then
 						local p = findNavalPath(currentTile, best, allowed)
-						if p and #p >= 2 and #p < 100 then path = p; targetTile = best end
+						if p and #p >= 2 and #p < 250 then path = p; targetTile = best end
 					end
 				end
 			elseif loaded == 0 and warships == 0 and transports > 0 and #portTiles > 0 then
@@ -4222,7 +4228,7 @@ local function managerFleets(country)
 					if tries > 8 then break end
 					if tileInCombat(e.tile) then continue end
 					local p = findNavalPath(currentTile, e.tile, allowed)
-					if p and #p >= 2 and #p < 120 then path = p; targetTile = e.tile; break end
+					if p and #p >= 2 and #p < 250 then path = p; targetTile = e.tile; break end
 				end
 			elseif warships > 0 and #enemyFleets > 0 and Config.AutoHuntFleets ~= false then
 				-- Warships hunt enemy fleets: sail to the nearest enemy fleet we
@@ -4239,7 +4245,7 @@ local function managerFleets(country)
 					tries += 1
 					if tries > 6 then break end
 					local p = findNavalPath(currentTile, ef.tile, allowed)
-					if p and #p >= 2 and #p < 120 then path = p; targetTile = ef.tile; break end
+					if p and #p >= 2 and #p < 250 then path = p; targetTile = ef.tile; break end
 				end
 			end
 			end
