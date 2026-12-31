@@ -89,6 +89,11 @@ local function isCurrentGeneration()
 end
 
 function DeepSeekGuiParent()
+	local lp = Players.LocalPlayer
+	if lp then
+		local pg = lp:FindFirstChild("PlayerGui")
+		if pg and typeof(pg) == "Instance" then return pg end
+	end
 	local okH, hui = pcall(function()
 		if type(gethui) == "function" then return gethui() end
 		return nil
@@ -96,11 +101,6 @@ function DeepSeekGuiParent()
 	if okH and typeof(hui) == "Instance" then return hui end
 	local okC, cg = pcall(function() return game:GetService("CoreGui") end)
 	if okC and typeof(cg) == "Instance" then return cg end
-	local lp = Players.LocalPlayer
-	if lp then
-		local pg = lp:FindFirstChild("PlayerGui")
-		if pg and typeof(pg) == "Instance" then return pg end
-	end
 	return nil
 end
 
