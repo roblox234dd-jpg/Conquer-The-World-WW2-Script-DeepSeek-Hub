@@ -45,7 +45,7 @@ Open-source (MIT) auto-game bot for **Conquer The World** (WW2 / Modern / any ma
 - **Airforce** — researches basic air techs earlier, builds and upgrades airfields, produces planes faster at war and during preparation (Air Share), prioritizes forward airfields near the front and strikes only air regions its planes can reach (units, cities, capitals, transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II
 - **Preparation before war** (Prepare for War switch) — at peace the bot picks a target (War Target or best neighbour), marches divisions to its border or nearest coast, lines them along the front, builds forts, forward airfields and ships; justification starts only when army and staging are ready
 - **War Target list** — shows only countries present on the current map
-- **War reserve** — ~25% of divisions (at least one) stay home as a reserve instead of marching to the front
+- **War reserve** — ~25% of divisions (at least one) guard all borders and coasts instead of marching to the front
 - **Divisions move at any time** — march to the prepared front only when needed, stop once enough troops are in position
 - **Coast defense reaction** — enemy fleet with loaded transports near our coast makes the nearest healthy divisions rush to defend the beach
 - **Diplomacy** — alliances, peace, justifies and declares wars, breaks free from puppets, protects from civil wars (Crackdown / propaganda)
