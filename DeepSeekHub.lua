@@ -1547,7 +1547,7 @@ local function justificationActive(just)
 	return true
 end
 
--- Страны, против которых идёт (или готова) причина войны: пока мира — копим войска у их границы.
+-- Countries we are at war with (or ready to justify war on): while at peace, mass troops on their border.
 -- Country the user picked in the menu ("War Target"). Empty = automatic.
 local function getTargetCountry(country)
 	local name = Config.TargetCountry
@@ -1865,9 +1865,9 @@ local function setupArmyGroups(country)
 		if getAttr(group, "fillNewTroops") ~= true and canCall("fill_" .. key, 8) then
 			fire(ArmyRemotes.SetArmySetting, group, "fillNewTroops", true)
 		end
-		-- FIXED: встроенный ИИ отрядов (Attack + Concentrated) уводил дивизии
-		-- в сторону и назад, споря с ручными приказами. Пока ручное управление
-		-- работает — отряды стоят в обороне, и все приказы даёт один мозг.
+		-- FIXED: the built-in army group AI (Attack + Concentrated) pulled divisions
+		-- sideways and back, fighting manual orders. While manual control is active
+		-- the groups stay on Defend and all orders come from one brain.
 		local wantedDeploy = "Even"
 		local wantedCommand = "Defend"
 		local wantedTargets = {}
