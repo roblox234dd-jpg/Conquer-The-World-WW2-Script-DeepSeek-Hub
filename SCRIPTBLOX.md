@@ -11,7 +11,7 @@ See `parts/scriptblox_description.md` (same text as below).
 
 ## Script field (paste this)
 ```lua
-(loadstring or load)(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua"))()
+loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua"))()
 ```
 
 ## Thumbnail
