@@ -1944,6 +1944,9 @@ local function managerDiplomacy(country)
 	local maxJust = aggression >= 70 and 4 or (aggression >= 40 and 2 or 1)
 
 	local chosenTarget, chosenName = getTargetCountry(country)
+	if chosenName and enemies[chosenName] and string.find(BotStatus.note, "preparing vs", 1, true) then
+		BotStatus.note = ""
+	end
 	for name, just in pairs(justifications) do
 		local target = countryByName[name]
 		if target and getAttr(target, "isDead") ~= true and not enemies[name] then
@@ -2487,7 +2490,6 @@ local function managerArmyMovement(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	BotStatus.reaction = ""
-	table.clear(guardGoal)
 
 	local stagingSet, stagingList = getStagingTargets(country)
 	if atWar then
@@ -2807,16 +2809,19 @@ local function managerArmyMovement(country)
 				if coast then coastTiles[#coastTiles + 1] = i end
 			end
 		end
-		local maxW = 0
+		local maxW, maxRaw = 0, 0
 		for _, g in ipairs(groups) do
 			local obj = countryByName[g.name]
 			local w = math.max(1, countryPower(obj))
 			if enemySet[g.name] then w = w * 1.3 end
-			g.weight = w
-			if w > maxW then maxW = w end
+			g.power = w
+			g.weight = w ^ 1.5
+			if g.weight > maxW then maxW = g.weight end
+			if w > maxRaw then maxRaw = w end
 		end
 		if #coastTiles > 0 then
-			groups[#groups + 1] = { name = "coast", tiles = coastTiles, weight = maxW > 0 and maxW * 0.4 or 1 }
+			local cw = maxRaw > 0 and maxRaw * 0.4 or 1
+			groups[#groups + 1] = { name = "coast", tiles = coastTiles, power = cw, weight = cw ^ 1.5 }
 		end
 		guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.groups = groups
 		return groups
@@ -2887,6 +2892,93 @@ local function managerArmyMovement(country)
 			end
 		end
 		return posts, postSet
+	end
+
+	local function allocateGuardCounts(groups, wantCount, excludeEnemy, excludeName)
+		local active, totalW = {}, 0
+		for _, g in ipairs(groups) do
+			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) and g.name ~= excludeName then
+				active[#active + 1] = g
+				totalW += g.weight
+			end
+		end
+		local counts = {}
+		if #active == 0 or totalW <= 0 or wantCount <= 0 then return counts, active end
+		table.sort(active, function(a, b)
+			if a.weight ~= b.weight then return a.weight > b.weight end
+			return a.name < b.name
+		end)
+		local used = 0
+		if wantCount >= #active then
+			for _, g in ipairs(active) do counts[g.name] = 1 end
+			used = #active
+		end
+		local remain = wantCount - used
+		if remain > 0 then
+			local given = 0
+			for _, g in ipairs(active) do
+				local k = math.floor(remain * g.weight / totalW)
+				counts[g.name] = (counts[g.name] or 0) + k
+				given += k
+			end
+			local left = remain - given
+			for k = 1, left do
+				local g = active[((k - 1) % #active) + 1]
+				counts[g.name] = counts[g.name] + 1
+			end
+		end
+		return counts, active
+	end
+
+	local function assignGuardGroups(counts, active, candidates)
+		local fields, sets, fieldsFree = {}, {}, {}
+		for _, g in ipairs(active or {}) do
+			local c = counts and counts[g.name] or 0
+			if c > 0 then
+				local set, dist, q = {}, {}, {}
+				for _, id in ipairs(g.tiles) do
+					set[id] = true
+					if dist[id] == nil then dist[id] = 0; q[#q + 1] = id end
+				end
+				bfs(dist, q, passArr)
+				fields[g.name] = dist
+				sets[g.name] = set
+				local fdist, fq = {}, {}
+				for _, id in ipairs(g.tiles) do
+					if freeArr[id] and fdist[id] == nil then fdist[id] = 0; fq[#fq + 1] = id end
+				end
+				if #fq > 0 then bfs(fdist, fq, freeArr) end
+				fieldsFree[g.name] = fdist
+			end
+		end
+		guardFrontCache.groupFields = fields
+		guardFrontCache.groupFreeFields = fieldsFree
+		guardFrontCache.tileSets = sets
+		local assignedCount = {}
+		for _, u in ipairs(candidates) do
+			local prev = guardGoal[u.model]
+			if prev and (counts[prev] or 0) > 0 and (assignedCount[prev] or 0) < counts[prev] then
+				assignedCount[prev] = (assignedCount[prev] or 0) + 1
+			else
+				guardGoal[u.model] = nil
+			end
+		end
+		for _, u in ipairs(candidates) do
+			if guardGoal[u.model] == nil then
+				local bestName, bestD = nil, nil
+				for _, g in ipairs(active or {}) do
+					local c = counts[g.name] or 0
+					if (assignedCount[g.name] or 0) < c then
+						local d = fields[g.name] and fields[g.name][u.id] or 1e9
+						if bestD == nil or d < bestD then bestD = d; bestName = g.name end
+					end
+				end
+				if bestName then
+					guardGoal[u.model] = bestName
+					assignedCount[bestName] = (assignedCount[bestName] or 0) + 1
+				end
+			end
+		end
 	end
 
 	local enemyFields = {}
@@ -3027,7 +3119,7 @@ local function managerArmyMovement(country)
 			local myPower = math.max(1, countryPower(country))
 			local maxNeighborPower = 0
 			for _, g in ipairs(groups) do
-				if g.name ~= "coast" and not enemySet[g.name] and g.weight > maxNeighborPower then maxNeighborPower = g.weight end
+				if g.name ~= "coast" and not enemySet[g.name] and (g.power or 0) > maxNeighborPower then maxNeighborPower = g.power or 0 end
 			end
 			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
 			local guardShare = math.clamp(0.2 + 0.3 * ratio, 0.2, 0.45)
@@ -3042,20 +3134,15 @@ local function managerArmyMovement(country)
 				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
 				if reserveCount > total - embarkedNow - 3 then reserveCount = math.max(0, total - embarkedNow - 3) end
 			end
-			local _, postSet = pickGuardPosts(groups, reserveCount, true)
-			guardPostSet = next(postSet) ~= nil and postSet or nil
+			guardPostSet = nil
 			local reserveSet = {}
 			if reserveCount > 0 then
 				local cand = {}
 				for _, u in ipairs(ownUnits) do
 					if embarkGoal[u.model] == nil then
-						local onPost = guardPostSet ~= nil and guardPostSet[u.id] == true
 						local wasReserve = unitReserve[u.model] == true
 						local d = freeDist[u.id] or dist[u.id] or 1e9
-						local prio = 1
-						if wasReserve and onPost then prio = 4
-						elseif wasReserve then prio = 3
-						elseif onPost and d > 0 then prio = 2 end
+						local prio = wasReserve and 3 or 1
 						cand[#cand + 1] = { model = u.model, prio = prio, d = d }
 					end
 				end
@@ -3144,13 +3231,17 @@ local function managerArmyMovement(country)
 				end
 			end
 			if unassigned > 0 then
-				local finalReserve = 0
-				for _ in pairs(reserveSet) do finalReserve += 1 end
-				local _, newPostSet = pickGuardPosts(groups, finalReserve, true)
-				guardPostSet = next(newPostSet) ~= nil and newPostSet or nil
 				table.clear(unitReserve)
 				for m in pairs(reserveSet) do unitReserve[m] = true end
 			end
+			local finalReserve = 0
+			for _ in pairs(reserveSet) do finalReserve += 1 end
+			local guardCounts, guardActive = allocateGuardCounts(groups, finalReserve, true)
+			local guardCands = {}
+			for _, u in ipairs(ownUnits) do
+				if reserveSet[u.model] and embarkGoal[u.model] == nil then guardCands[#guardCands + 1] = u end
+			end
+			assignGuardGroups(guardCounts, guardActive, guardCands)
 			for m, name in pairs(assign) do unitWarTarget[m] = name end
 			local plan = {}
 			for _, name in ipairs(enemyList) do
@@ -3189,7 +3280,7 @@ local function managerArmyMovement(country)
 		local stageCount = 0
 		for _ in pairs(stageSet) do stageCount += 1 end
 		local guardWant = math.max(0, totalUnits - stageCount)
-		local guardPosts, guardSet = {}, {}
+		local guardCounts, guardActive = {}, {}
 		if guardWant > 0 then
 			local otherGroups = {}
 			for _, g in ipairs(groups) do
@@ -3203,9 +3294,9 @@ local function managerArmyMovement(country)
 					end
 				end
 			end
-			guardPosts, guardSet = pickGuardPosts(otherGroups, guardWant, false)
+			guardCounts, guardActive = allocateGuardCounts(otherGroups, guardWant, false)
 		end
-		guardPostSet = next(guardSet) ~= nil and guardSet or nil
+		guardPostSet = nil
 		local stageDistTmp, stageQueueTmp = {}, {}
 		if stagePostSet then
 			for gid in pairs(stagePostSet) do
@@ -3233,6 +3324,17 @@ local function managerArmyMovement(country)
 		table.clear(guardFrontCache.unitStage)
 		for k = 1, math.min(stageCount, #cand) do guardFrontCache.unitStage[cand[k].model] = true end
 		table.clear(unitReserve)
+		if guardWant > 0 then
+			local guardCands = {}
+			for _, u in ipairs(ownUnits) do
+				if not guardFrontCache.unitStage[u.model] then guardCands[#guardCands + 1] = u end
+			end
+			assignGuardGroups(guardCounts, guardActive, guardCands)
+		else
+			table.clear(guardFrontCache.groupFields)
+			guardFrontCache.groupFreeFields = {}
+			table.clear(guardFrontCache.tileSets)
+		end
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
 
@@ -3466,7 +3568,17 @@ local function managerArmyMovement(country)
 		return best
 	end
 
-	local function stepToGoal(i, passDist)
+	local function stepToGoal(i, passDist, freeDist)
+		if freeDist then
+			local best, bestD = nil, nil
+			for _, n in ipairs(adjIdx[i]) do
+				if freeArr[n] and not claimed[n] then
+					local d = freeDist[n]
+					if d ~= nil and (bestD == nil or d < bestD) then bestD = d; best = n end
+				end
+			end
+			if best then return best end
+		end
 		local cur = passDist and passDist[i]
 		if cur == nil or cur <= 0 then return nil end
 		local best, bestD = nil, cur
@@ -3502,22 +3614,34 @@ local function managerArmyMovement(country)
 			if guardFrontCache.unitStage[unit] then
 				if stagePostSet then
 					if stagePostSet[i] then return nil end
-					local step = stepToGoal(i, stageDist)
+					local step = stepToGoal(i, stageDist, stageFree)
 					if step then return step end
 				end
 				return nil
 			end
-			if guardPostSet then
-				if guardPostSet[i] then return nil end
-				local step = stepToGoal(i, guardDist)
-				if step then return step end
-				return nil
+			local goal = guardGoal[unit]
+			local gs = goal and guardFrontCache.tileSets[goal]
+			if gs then
+				if gs[i] then return nil end
+				local gf = guardFrontCache.groupFields[goal]
+				if gf then
+					local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+					local step = stepToGoal(i, gf, gfree)
+					if step then return step end
+				end
 			end
+			return nil
 		elseif unitReserve[unit] then
-			if guardPostSet then
-				if guardPostSet[i] then return nil end
-				local step = stepToGoal(i, guardDist)
-				if step then return step end
+			local goal = guardGoal[unit]
+			local gs = goal and guardFrontCache.tileSets[goal]
+			if gs then
+				if gs[i] then return nil end
+				local gf = guardFrontCache.groupFields[goal]
+				if gf then
+					local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+					local step = stepToGoal(i, gf, gfree)
+					if step then return step end
+				end
 			end
 			return nil
 		end
@@ -3740,13 +3864,30 @@ local function managerArmyMovement(country)
 							end
 						elseif not atWar and guardFrontCache.unitStage[unit] and stageDist then
 							local dCur, dTgt = stageDist[i], stageDist[tid]
-							if (stagePostSet and stagePostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
-						elseif not atWar and guardDist then
-							local dCur, dTgt = guardDist[i], guardDist[tid]
-							if (guardPostSet and guardPostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
-						elseif atWar and unitReserve[unit] and guardDist then
-							local dCur, dTgt = guardDist[i], guardDist[tid]
-							if (guardPostSet and guardPostSet[tid]) or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
+							local fTgt = stageFree and stageFree[tid] or nil
+							if (stagePostSet and stagePostSet[tid]) or fTgt ~= nil or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
+						elseif not atWar and guardGoal[unit] then
+							local goal = guardGoal[unit]
+							local gs = guardFrontCache.tileSets[goal]
+							local gf = guardFrontCache.groupFields[goal]
+							local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+							if gs and gs[tid] then keepMove = true
+							elseif gfree and gfree[tid] ~= nil then keepMove = true
+							elseif gf then
+								local dCur, dTgt = gf[i], gf[tid]
+								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
+							end
+						elseif atWar and unitReserve[unit] and guardGoal[unit] then
+							local goal = guardGoal[unit]
+							local gs = guardFrontCache.tileSets[goal]
+							local gf = guardFrontCache.groupFields[goal]
+							local gfree = guardFrontCache.groupFreeFields and guardFrontCache.groupFreeFields[goal]
+							if gs and gs[tid] then keepMove = true
+							elseif gfree and gfree[tid] ~= nil then keepMove = true
+							elseif gf then
+								local dCur, dTgt = gf[i], gf[tid]
+								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
+							end
 						elseif enemyLand[tid] then
 							keepMove = true
 						else
