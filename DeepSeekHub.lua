@@ -3799,12 +3799,17 @@ local function buildGUI()
 	local compact = viewport.X < 700 or viewport.Y < 480
 	local function layoutSize(vp)
 		local c = vp.X < 700 or vp.Y < 480
-		return math.clamp(vp.X - (c and 16 or 48), 300, 760), math.clamp(vp.Y - (c and 32 or 80), 240, 580)
+		if c then
+			return math.clamp(math.min(vp.X - 16, 640), 300, 640), math.clamp(vp.Y - 16, 240, 520)
+		end
+		return math.clamp(vp.X - 48, 300, 760), math.clamp(vp.Y - 80, 240, 580)
 	end
 	local w, h = layoutSize(viewport)
-	local railW = compact and 62 or 186
-	local headerH = 56
-	local statsH = 62
+	local railW = compact and 0 or 186
+	local headerH = compact and 44 or 56
+	local statsH = compact and 46 or 62
+	local tabBarH = compact and 40 or 0
+	local rowPad = compact and 12 or 20
 
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "DeepSeekHub"
@@ -3860,6 +3865,7 @@ local function buildGUI()
 	sidebar.BorderSizePixel = 0
 	sidebar.ZIndex = 7
 	sidebar.Parent = main
+	sidebar.Visible = not compact
 
 	local sideLine = Instance.new("Frame")
 	sideLine.Size = UDim2.new(0, 1, 1, 0)
@@ -4015,15 +4021,17 @@ local function buildGUI()
 	header.ZIndex = 8
 	header.Parent = mainCol
 
+	local titleX = compact and 68 or 48
 	local pageTitle = Instance.new("TextLabel")
 	pageTitle.Text = "Automation"
 	pageTitle.TextColor3 = Theme.text
 	pageTitle.Font = FONT_BOLD
-	pageTitle.TextSize = 18
+	pageTitle.TextSize = compact and 15 or 18
 	pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pageTitle.TextTruncate = Enum.TextTruncate.AtEnd
 	pageTitle.BackgroundTransparency = 1
-	pageTitle.Position = UDim2.new(0, 20, 0, 8)
-	pageTitle.Size = UDim2.new(1, -150, 0, 22)
+	pageTitle.Position = UDim2.new(0, titleX, 0, compact and 3 or 8)
+	pageTitle.Size = UDim2.new(1, -(titleX + (compact and 92 or 130)), 0, compact and 20 or 22)
 	pageTitle.ZIndex = 9
 	pageTitle.Parent = header
 
@@ -4031,28 +4039,69 @@ local function buildGUI()
 	pageDesc.Text = "Presets and modules"
 	pageDesc.TextColor3 = Theme.subtext
 	pageDesc.Font = FONT_REG
-	pageDesc.TextSize = 11
+	pageDesc.TextSize = compact and 10 or 11
 	pageDesc.TextXAlignment = Enum.TextXAlignment.Left
 	pageDesc.TextTruncate = Enum.TextTruncate.AtEnd
 	pageDesc.BackgroundTransparency = 1
-	pageDesc.Position = UDim2.new(0, 20, 0, 31)
-	pageDesc.Size = UDim2.new(1, -150, 0, 14)
+	pageDesc.Position = UDim2.new(0, titleX, 0, compact and 22 or 31)
+	pageDesc.Size = UDim2.new(1, -(titleX + (compact and 92 or 130)), 0, 14)
 	pageDesc.ZIndex = 9
 	pageDesc.Parent = header
 
+	local dragHandle = Instance.new("Frame")
+	dragHandle.Name = "DragHandle"
+	dragHandle.Size = UDim2.new(0, compact and 26 or 24, 0, 32)
+	dragHandle.Position = UDim2.new(0, compact and 8 or 14, 0, compact and 6 or 10)
+	dragHandle.BackgroundColor3 = Theme.card
+	dragHandle.BackgroundTransparency = 0.45
+	dragHandle.ZIndex = 9
+	dragHandle.Parent = header
+	makeCorner(dragHandle, 8)
+	local grip = Instance.new("TextLabel")
+	grip.Text = "\u{2261}"
+	grip.TextColor3 = Theme.subtext
+	grip.Font = FONT_BOLD
+	grip.TextSize = compact and 16 or 15
+	grip.BackgroundTransparency = 1
+	grip.Size = UDim2.new(1, 0, 1, 0)
+	grip.ZIndex = 10
+	grip.Parent = dragHandle
+
+	if compact then
+		local logoMini = Instance.new("Frame")
+		logoMini.Size = UDim2.new(0, 24, 0, 24)
+		logoMini.Position = UDim2.new(0, 38, 0, 10)
+		logoMini.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		logoMini.BorderSizePixel = 0
+		logoMini.ZIndex = 9
+		logoMini.Parent = header
+		makeCorner(logoMini, 7)
+		makeGradient(logoMini, Theme.accent, Theme.violet, 45)
+		local logoMiniText = Instance.new("TextLabel")
+		logoMiniText.Text = "DS"
+		logoMiniText.TextColor3 = Color3.fromRGB(255, 255, 255)
+		logoMiniText.Font = Enum.Font.GothamBlack
+		logoMiniText.TextSize = 10
+		logoMiniText.BackgroundTransparency = 1
+		logoMiniText.Size = UDim2.new(1, 0, 1, 0)
+		logoMiniText.ZIndex = 10
+		logoMiniText.Parent = logoMini
+	end
+
+	local btnSize = compact and 34 or 30
 	local function windowBtn(iconName, hoverColor, posX)
 		local b = Instance.new("TextButton")
 		b.Text = ""
 		b.AutoButtonColor = false
 		b.BackgroundColor3 = Theme.card
 		b.BackgroundTransparency = 0.35
-		b.Size = UDim2.new(0, 30, 0, 30)
-		b.Position = UDim2.new(1, posX, 0, 13)
+		b.Size = UDim2.new(0, btnSize, 0, btnSize)
+		b.Position = UDim2.new(1, posX, 0, compact and 5 or 13)
 		b.ZIndex = 9
 		b.Parent = header
 		makeCorner(b, 9)
-		local icon = makeIcon(b, iconName, 16, Theme.subtext, 10)
-		icon.Position = UDim2.new(0.5, -8, 0.5, -8)
+		local icon = makeIcon(b, iconName, compact and 14 or 16, Theme.subtext, 10)
+		icon.Position = UDim2.new(0.5, -(compact and 7 or 8), 0.5, -(compact and 7 or 8))
 		b.MouseEnter:Connect(function()
 			b.BackgroundColor3 = hoverColor
 			b.BackgroundTransparency = 0.15
@@ -4065,13 +4114,13 @@ local function buildGUI()
 		end)
 		return b
 	end
-	local minBtn = windowBtn("minus", Theme.cardHover, -72)
-	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), -38)
+	local minBtn = windowBtn("minus", Theme.cardHover, compact and -82 or -72)
+	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), compact and -44 or -38)
 
 	-- Live stats strip
 	local statsBar = Instance.new("Frame")
 	statsBar.Name = "Stats"
-	statsBar.Position = UDim2.new(0, 0, 0, headerH)
+	statsBar.Position = UDim2.new(0, 0, 0, headerH + tabBarH)
 	statsBar.Size = UDim2.new(1, 0, 0, statsH)
 	statsBar.BackgroundTransparency = 1
 	statsBar.ZIndex = 8
@@ -4085,10 +4134,10 @@ local function buildGUI()
 	statsList.Parent = statsBar
 
 	local statsPad = Instance.new("UIPadding")
-	statsPad.PaddingLeft = UDim.new(0, 20)
-	statsPad.PaddingRight = UDim.new(0, 20)
+	statsPad.PaddingLeft = UDim.new(0, rowPad)
+	statsPad.PaddingRight = UDim.new(0, rowPad)
 	statsPad.PaddingTop = UDim.new(0, 0)
-	statsPad.PaddingBottom = UDim.new(0, 8)
+	statsPad.PaddingBottom = UDim.new(0, compact and 4 or 8)
 	statsPad.Parent = statsBar
 
 	local statDefs = {
@@ -4108,7 +4157,7 @@ local function buildGUI()
 			statOrder += 1
 			local tile = Instance.new("Frame")
 			tile.Name = "Stat_" .. def.key
-			tile.Size = UDim2.new(1 / visibleStats, -(40 + 8 * (visibleStats - 1)) / visibleStats, 1, 0)
+			tile.Size = UDim2.new(1 / visibleStats, -(rowPad * 2 + 8 * (visibleStats - 1)) / visibleStats, 1, 0)
 			tile.LayoutOrder = statOrder
 			tile.BackgroundColor3 = Theme.card
 			tile.BackgroundTransparency = 0.1
@@ -4118,18 +4167,18 @@ local function buildGUI()
 			makeCorner(tile, 12)
 			makeStroke(tile, Theme.borderSoft, 1, 0.25)
 
-			local icon = makeIcon(tile, def.icon, 15, def.color, 10)
-			icon.Position = UDim2.new(0, 12, 0, 11)
+			local icon = makeIcon(tile, def.icon, compact and 12 or 15, def.color, 10)
+			icon.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 7 or 11)
 
 			local l = Instance.new("TextLabel")
 			l.Text = def.label
 			l.TextColor3 = Theme.muted
 			l.Font = FONT_SEMI
-			l.TextSize = 9
+			l.TextSize = compact and 8 or 9
 			l.TextXAlignment = Enum.TextXAlignment.Left
 			l.BackgroundTransparency = 1
-			l.Position = UDim2.new(0, 34, 0, 11)
-			l.Size = UDim2.new(1, -42, 0, 12)
+			l.Position = UDim2.new(0, compact and 24 or 34, 0, compact and 6 or 11)
+			l.Size = UDim2.new(1, compact and -28 or -42, 0, 12)
 			l.ZIndex = 10
 			l.Parent = tile
 
@@ -4137,22 +4186,49 @@ local function buildGUI()
 			v.Text = "—"
 			v.TextColor3 = Theme.text
 			v.Font = FONT_BOLD
-			v.TextSize = 17
+			v.TextSize = compact and 14 or 17
 			v.TextXAlignment = Enum.TextXAlignment.Left
 			v.TextTruncate = Enum.TextTruncate.AtEnd
 			v.BackgroundTransparency = 1
-			v.Position = UDim2.new(0, 12, 0, 26)
-			v.Size = UDim2.new(1, -20, 0, 22)
+			v.Position = UDim2.new(0, compact and 8 or 12, 0, compact and 20 or 26)
+			v.Size = UDim2.new(1, compact and -14 or -20, 0, compact and 18 or 22)
 			v.ZIndex = 10
 			v.Parent = tile
 			guiRefs[def.key] = v
 		end
 	end
 
+	local compactTabBar = nil
+	if compact then
+		compactTabBar = Instance.new("ScrollingFrame")
+		compactTabBar.Name = "TabBar"
+		compactTabBar.Position = UDim2.new(0, 0, 0, headerH)
+		compactTabBar.Size = UDim2.new(1, 0, 0, tabBarH)
+		compactTabBar.BackgroundTransparency = 1
+		compactTabBar.BorderSizePixel = 0
+		compactTabBar.ScrollBarThickness = 0
+		compactTabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+		compactTabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+		compactTabBar.ScrollingDirection = Enum.ScrollingDirection.X
+		compactTabBar.ElasticBehavior = Enum.ElasticBehavior.Never
+		compactTabBar.ZIndex = 8
+		compactTabBar.Parent = mainCol
+		local tbLayout = Instance.new("UIListLayout")
+		tbLayout.FillDirection = Enum.FillDirection.Horizontal
+		tbLayout.Padding = UDim.new(0, 4)
+		tbLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		tbLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		tbLayout.Parent = compactTabBar
+		local tbPad = Instance.new("UIPadding")
+		tbPad.PaddingLeft = UDim.new(0, 8)
+		tbPad.PaddingRight = UDim.new(0, 8)
+		tbPad.Parent = compactTabBar
+	end
+
 	local content = Instance.new("Frame")
 	content.Name = "Content"
-	content.Position = UDim2.new(0, 0, 0, headerH + statsH)
-	content.Size = UDim2.new(1, 0, 1, -(headerH + statsH))
+	content.Position = UDim2.new(0, 0, 0, headerH + tabBarH + statsH)
+	content.Size = UDim2.new(1, 0, 1, -(headerH + tabBarH + statsH))
 	content.BackgroundTransparency = 1
 	content.ZIndex = 8
 	content.Parent = mainCol
@@ -4187,14 +4263,14 @@ local function buildGUI()
 		sf.ZIndex = 9
 		sf.Parent = content
 		local layout = Instance.new("UIListLayout")
-		layout.Padding = UDim.new(0, 10)
+		layout.Padding = UDim.new(0, compact and 8 or 10)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = sf
 		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, 14)
-		pad.PaddingBottom = UDim.new(0, 20)
-		pad.PaddingLeft = UDim.new(0, 20)
-		pad.PaddingRight = UDim.new(0, 20)
+		pad.PaddingTop = UDim.new(0, compact and 10 or 14)
+		pad.PaddingBottom = UDim.new(0, compact and 14 or 20)
+		pad.PaddingLeft = UDim.new(0, compact and 12 or 20)
+		pad.PaddingRight = UDim.new(0, compact and 12 or 20)
 		pad.Parent = sf
 		tabFrames[name] = sf
 		return sf
@@ -4214,22 +4290,23 @@ local function buildGUI()
 		end
 	end
 
+	local tabBtnParent = compact and compactTabBar or nav
 	for i, tab in ipairs(tabs) do
 		local btn = Instance.new("TextButton")
 		btn.Name = tab.name
-		btn.Size = compact and UDim2.new(0, 46, 0, 42) or UDim2.new(1, 0, 0, 40)
+		btn.Size = compact and UDim2.new(0, 84, 0, 32) or UDim2.new(1, 0, 0, 40)
 		btn.BackgroundColor3 = Theme.cardHover
 		btn.BackgroundTransparency = 1
 		btn.AutoButtonColor = false
 		btn.Text = ""
 		btn.LayoutOrder = i
 		btn.ZIndex = 9
-		btn.Parent = nav
+		btn.Parent = tabBtnParent
 		makeCorner(btn, 10)
 
 		local bar = Instance.new("Frame")
 		bar.Size = UDim2.new(0, 3, 0, 18)
-		bar.Position = UDim2.new(0, -1, 0.5, -9)
+		bar.Position = compact and UDim2.new(0.5, -1.5, 1, -3) or UDim2.new(0, -1, 0.5, -9)
 		bar.BackgroundColor3 = Theme.accent
 		bar.BorderSizePixel = 0
 		bar.Visible = false
@@ -4237,20 +4314,20 @@ local function buildGUI()
 		bar.Parent = btn
 		makeCorner(bar, 2)
 
-		local icon = makeIcon(btn, tab.icon, 18, Theme.subtext, 10)
-		icon.Position = compact and UDim2.new(0.5, -9, 0.5, -9) or UDim2.new(0, 11, 0.5, -9)
+		local icon = makeIcon(btn, tab.icon, compact and 14 or 18, Theme.subtext, 10)
+		icon.Position = compact and UDim2.new(0, 8, 0.5, -7) or UDim2.new(0, 11, 0.5, -9)
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Text = tab.label
+		lbl.Text = compact and tab.name or tab.label
 		lbl.TextColor3 = Theme.subtext
 		lbl.Font = FONT_MED
-		lbl.TextSize = 13
+		lbl.TextSize = compact and 10 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, 38, 0, 0)
-		lbl.Size = UDim2.new(1, -46, 1, 0)
-		lbl.Visible = not compact
+		lbl.Position = compact and UDim2.new(0, 26, 0, 0) or UDim2.new(0, 38, 0, 0)
+		lbl.Size = compact and UDim2.new(1, -30, 1, 0) or UDim2.new(1, -46, 1, 0)
+		lbl.Visible = true
 		lbl.ZIndex = 10
 		lbl.Parent = btn
 
@@ -4287,7 +4364,7 @@ local function buildGUI()
 	-- ========================================================================
 	local function makeSection(parent, titleText, order)
 		local frame = Instance.new("Frame")
-		frame.Size = UDim2.new(1, 0, 0, 26)
+		frame.Size = UDim2.new(1, 0, 0, compact and 22 or 26)
 		frame.BackgroundTransparency = 1
 		frame.LayoutOrder = order
 		frame.ZIndex = 10
@@ -4296,7 +4373,7 @@ local function buildGUI()
 		lbl.Text = string.upper(titleText)
 		lbl.TextColor3 = Theme.muted
 		lbl.Font = FONT_SEMI
-		lbl.TextSize = 10
+		lbl.TextSize = compact and 9 or 10
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.BackgroundTransparency = 1
 		lbl.Position = UDim2.new(0, 0, 0, 0)
@@ -4317,50 +4394,52 @@ local function buildGUI()
 		local row = Instance.new("TextButton")
 		row.Text = ""
 		row.AutoButtonColor = false
-		row.Size = UDim2.new(1, 0, 0, 42)
+		row.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
 		row.BackgroundColor3 = Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, 10)
+		makeCorner(row, compact and 8 or 10)
 		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
 		lbl.Font = FONT_MED
-		lbl.TextSize = 12
+		lbl.TextSize = compact and 11 or 12
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, 12, 0, 0)
-		lbl.Size = UDim2.new(1, -64, 1, 0)
+		lbl.Position = UDim2.new(0, compact and 10 or 12, 0, 0)
+		lbl.Size = UDim2.new(1, compact and -52 or -64, 1, 0)
 		lbl.ZIndex = 11
 		lbl.Parent = row
 
+		local swW, swH = compact and 34 or 38, compact and 20 or 22
+		local knobSize = compact and 14 or 16
 		local sw = Instance.new("Frame")
-		sw.Size = UDim2.new(0, 38, 0, 22)
-		sw.Position = UDim2.new(1, -50, 0.5, -11)
+		sw.Size = UDim2.new(0, swW, 0, swH)
+		sw.Position = UDim2.new(1, -(swW + 10), 0.5, -swH / 2)
 		sw.BackgroundColor3 = Theme.track
 		sw.BorderSizePixel = 0
 		sw.ZIndex = 11
 		sw.Parent = row
-		makeCorner(sw, 11)
+		makeCorner(sw, swH / 2)
 
 		local knob = Instance.new("Frame")
-		knob.Size = UDim2.new(0, 16, 0, 16)
-		knob.Position = UDim2.new(0, 3, 0.5, -8)
+		knob.Size = UDim2.new(0, knobSize, 0, knobSize)
+		knob.Position = UDim2.new(0, 3, 0.5, -knobSize / 2)
 		knob.BackgroundColor3 = Theme.knob
 		knob.BorderSizePixel = 0
 		knob.ZIndex = 12
 		knob.Parent = sw
-		makeCorner(knob, 8)
+		makeCorner(knob, knobSize / 2)
 
 		local on = false
 		local function apply(animate)
 			sw.BackgroundColor3 = on and Theme.accent or Theme.track
-			local goal = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+			local goal = on and UDim2.new(1, -(knobSize + 3), 0.5, -knobSize / 2) or UDim2.new(0, 3, 0.5, -knobSize / 2)
 			if animate then
 				TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = goal }):Play()
 			else
@@ -4394,42 +4473,42 @@ local function buildGUI()
 
 	local function makeSlider(parent, labelText, minV, maxV, step, getter, setter, order, fmt)
 		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, 0, 0, 60)
+		row.Size = UDim2.new(1, 0, 0, compact and 46 or 60)
 		row.BackgroundColor3 = Theme.card
 		row.BackgroundTransparency = 0.1
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, 10)
+		makeCorner(row, compact and 8 or 10)
 		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
 		lbl.Font = FONT_MED
-		lbl.TextSize = 13
+		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, 14, 0, 10)
-		lbl.Size = UDim2.new(1, -110, 0, 18)
+		lbl.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 6 or 10)
+		lbl.Size = UDim2.new(1, compact and -92 or -110, 0, compact and 16 or 18)
 		lbl.ZIndex = 11
 		lbl.Parent = row
 
 		local val = Instance.new("TextLabel")
 		val.TextColor3 = Theme.accent2
 		val.Font = FONT_SEMI
-		val.TextSize = 12
+		val.TextSize = compact and 11 or 12
 		val.TextXAlignment = Enum.TextXAlignment.Right
 		val.BackgroundTransparency = 1
-		val.Position = UDim2.new(1, -104, 0, 10)
-		val.Size = UDim2.new(0, 90, 0, 18)
+		val.Position = UDim2.new(1, compact and -84 or -104, 0, compact and 6 or 10)
+		val.Size = UDim2.new(0, compact and 72 or 90, 0, compact and 16 or 18)
 		val.ZIndex = 11
 		val.Parent = row
 
 		local track = Instance.new("Frame")
-		track.Size = UDim2.new(1, -28, 0, 5)
-		track.Position = UDim2.new(0, 14, 0, 40)
+		track.Size = UDim2.new(1, compact and -24 or -28, 0, 5)
+		track.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 31 or 40)
 		track.BackgroundColor3 = Theme.track
 		track.BorderSizePixel = 0
 		track.ZIndex = 11
@@ -4465,6 +4544,21 @@ local function buildGUI()
 		end
 		refresh()
 
+		local scrollParent = parent
+		while scrollParent and not scrollParent:IsA("ScrollingFrame") do
+			scrollParent = scrollParent.Parent
+		end
+
+		local hit = Instance.new("TextButton")
+		hit.Text = ""
+		hit.AutoButtonColor = false
+		hit.BackgroundTransparency = 1
+		hit.BorderSizePixel = 0
+		hit.Position = UDim2.new(0, 0, 0, compact and 16 or 26)
+		hit.Size = UDim2.new(1, 0, 0, compact and 30 or 34)
+		hit.ZIndex = 14
+		hit.Parent = row
+
 		local dragging = false
 		local function updateFromX(x)
 			local abs = track.AbsolutePosition
@@ -4476,9 +4570,10 @@ local function buildGUI()
 			setter(v)
 			refresh()
 		end
-		row.InputBegan:Connect(function(input)
+		hit.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true
+				if scrollParent then pcall(function() scrollParent.ScrollingEnabled = false end) end
 				updateFromX(input.Position.X)
 			end
 		end)
@@ -4490,6 +4585,7 @@ local function buildGUI()
 		UserInputService.InputEnded:Connect(function(input)
 			if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 				dragging = false
+				if scrollParent then pcall(function() scrollParent.ScrollingEnabled = true end) end
 				saveConfig()
 			end
 		end)
@@ -4510,14 +4606,14 @@ local function buildGUI()
 	local function makeSelector(parent, labelText, optionsGetter, getter, setter, order)
 		local row = Instance.new("TextButton")
 		row.Text = ""
-		row.Size = UDim2.new(1, 0, 0, 60)
+		row.Size = UDim2.new(1, 0, 0, compact and 50 or 60)
 		row.BackgroundColor3 = Theme.card
 		row.BackgroundTransparency = 0.1
 		row.AutoButtonColor = false
 		row.LayoutOrder = order
 		row.ZIndex = 10
 		row.Parent = parent
-		makeCorner(row, 10)
+		makeCorner(row, compact and 8 or 10)
 		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
 
 		local lbl = Instance.new("TextLabel")
@@ -4528,7 +4624,8 @@ local function buildGUI()
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, 14, 0, 8)
+		lbl.TextSize = compact and 12 or 13
+		lbl.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 5 or 8)
 		lbl.Size = UDim2.new(1, -28, 0, 18)
 		lbl.ZIndex = 11
 		lbl.Parent = row
@@ -4536,8 +4633,8 @@ local function buildGUI()
 		local box = Instance.new("Frame")
 		box.BackgroundColor3 = Theme.track
 		box.BorderSizePixel = 0
-		box.Position = UDim2.new(0, 14, 0, 31)
-		box.Size = UDim2.new(1, -28, 0, 22)
+		box.Position = UDim2.new(0, compact and 12 or 14, 0, compact and 24 or 31)
+		box.Size = UDim2.new(1, compact and -24 or -28, 0, 22)
 		box.ZIndex = 11
 		box.Parent = row
 		makeCorner(box, 7)
@@ -4575,6 +4672,7 @@ local function buildGUI()
 		local picker, pickerRebuild, searchBox = nil, nil, nil
 		local function closePicker()
 			if picker then picker.Visible = false end
+			if searchBox then pcall(function() searchBox:ReleaseFocus() end) end
 		end
 		local function openPicker()
 			if not picker then
@@ -4600,9 +4698,13 @@ local function buildGUI()
 				card.Active = true
 				card.AnchorPoint = Vector2.new(0.5, 0.5)
 				card.Position = UDim2.new(0.5, 0, 0.5, 0)
-				local cw = compact and math.max(240, viewport.X - 28) or 420
-				local ch = compact and math.max(260, math.min(viewport.Y - 48, 520)) or 460
-				card.Size = UDim2.new(0, math.min(cw, 520), 0, ch)
+				local cw = compact and math.max(240, viewport.X - 20) or 420
+				local ch = compact and math.max(220, viewport.Y - 24) or 460
+				card.Size = UDim2.new(0, math.min(cw, 420), 0, math.min(ch, 460))
+				if compact then
+					card.AnchorPoint = Vector2.new(0.5, 0)
+					card.Position = UDim2.new(0.5, 0, 0, 10)
+				end
 				card.BackgroundColor3 = Color3.fromRGB(15, 19, 30)
 				card.BorderSizePixel = 0
 				card.ZIndex = 201
@@ -4764,29 +4866,31 @@ local function buildGUI()
 	local function makeButton(parent, labelText, iconName, primary, onClick, order)
 		local b = Instance.new("TextButton")
 		b.Text = ""
-		b.Size = UDim2.new(1, 0, 0, 42)
+		b.Size = UDim2.new(1, 0, 0, compact and 38 or 42)
 		b.LayoutOrder = order
 		b.BackgroundColor3 = primary and Color3.fromRGB(255, 255, 255) or Theme.card
 		b.BackgroundTransparency = 0.08
 		b.AutoButtonColor = false
 		b.ZIndex = 11
 		b.Parent = parent
-		makeCorner(b, 10)
-		local st = makeStroke(b, primary and Theme.accent or Theme.borderSoft, 1, primary and 0.2 or 0.2)
+		makeCorner(b, compact and 8 or 10)
+		local st = makeStroke(b, primary and Theme.accent or Theme.borderSoft, 1, 0.2)
 		if primary then makeGradient(b, Theme.accent, Theme.violet, 20) end
 
-		local icon = makeIcon(b, iconName, 16, primary and Color3.fromRGB(255, 255, 255) or Theme.subtext, 12)
-		icon.Position = UDim2.new(0, 14, 0.5, -8)
+		local iconSize = compact and 14 or 16
+		local icon = makeIcon(b, iconName, iconSize, primary and Color3.fromRGB(255, 255, 255) or Theme.subtext, 12)
+		icon.Position = UDim2.new(0, compact and 12 or 14, 0.5, -iconSize / 2)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Text = labelText
 		lbl.TextColor3 = Theme.text
 		lbl.Font = FONT_SEMI
-		lbl.TextSize = 13
+		lbl.TextSize = compact and 12 or 13
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = UDim2.new(0, 40, 0, 0)
-		lbl.Size = UDim2.new(1, -52, 1, 0)
+		lbl.Position = UDim2.new(0, compact and 36 or 40, 0, 0)
+		lbl.Size = UDim2.new(1, compact and -46 or -52, 1, 0)
 		lbl.ZIndex = 12
 		lbl.Parent = b
 
@@ -4822,13 +4926,13 @@ local function buildGUI()
 		makeCorner(card, 12)
 		makeStroke(card, Theme.borderSoft, 1, 0.2)
 		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, 14)
-		pad.PaddingBottom = UDim.new(0, 14)
-		pad.PaddingLeft = UDim.new(0, 14)
-		pad.PaddingRight = UDim.new(0, 14)
+		pad.PaddingTop = UDim.new(0, compact and 10 or 14)
+		pad.PaddingBottom = UDim.new(0, compact and 10 or 14)
+		pad.PaddingLeft = UDim.new(0, compact and 10 or 14)
+		pad.PaddingRight = UDim.new(0, compact and 10 or 14)
 		pad.Parent = card
 		local layout = Instance.new("UIListLayout")
-		layout.Padding = UDim.new(0, 8)
+		layout.Padding = UDim.new(0, compact and 6 or 8)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = card
 
@@ -4845,7 +4949,7 @@ local function buildGUI()
 		local t = Instance.new("TextLabel")
 		t.Text = titleText
 		t.Font = FONT_SEMI
-		t.TextSize = 13
+		t.TextSize = compact and 12 or 13
 		t.TextColor3 = Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
@@ -4857,7 +4961,7 @@ local function buildGUI()
 		local bodyLbl = Instance.new("TextLabel")
 		bodyLbl.Text = bodyText
 		bodyLbl.Font = FONT_REG
-		bodyLbl.TextSize = 12
+		bodyLbl.TextSize = compact and 11 or 12
 		bodyLbl.TextColor3 = Theme.subtext
 		bodyLbl.TextWrapped = true
 		bodyLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -4886,19 +4990,20 @@ local function buildGUI()
 		{ name = "Money",      title = "Money",      desc = "Economy first",    icon = "coins" },
 		{ name = "Naval",      title = "Naval",      desc = "Fleet & landings", icon = "shield" },
 	}
-	local presetCols = compact and 1 or 2
+	local presetCols = (compact and viewport.X < 520) and 1 or 2
+	local presetH = compact and 48 or 56
 	local presetRow = Instance.new("Frame")
 	presetRow.BackgroundTransparency = 1
 	presetRow.LayoutOrder = nextAuto()
 	presetRow.ZIndex = 10
 	presetRow.Parent = autoTab
 	local presetLayout = Instance.new("UIGridLayout")
-	presetLayout.CellSize = UDim2.new(1 / presetCols, -8 * (presetCols - 1) / presetCols, 0, 56)
+	presetLayout.CellSize = UDim2.new(1 / presetCols, -8 * (presetCols - 1) / presetCols, 0, presetH)
 	presetLayout.CellPadding = UDim2.new(0, 8, 0, 8)
 	presetLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	presetLayout.Parent = presetRow
 	local presetRows = math.ceil(#presetDefs / presetCols)
-	presetRow.Size = UDim2.new(1, 0, 0, presetRows * 56 + (presetRows - 1) * 8)
+	presetRow.Size = UDim2.new(1, 0, 0, presetRows * presetH + (presetRows - 1) * 8)
 	for i, p in ipairs(presetDefs) do
 		local b = Instance.new("TextButton")
 		b.Text = ""
@@ -4913,8 +5018,8 @@ local function buildGUI()
 		local grad = makeGradient(b, Theme.accent, Theme.violet, 20)
 		grad.Enabled = false
 
-		local icon = makeIcon(b, p.icon, 18, Theme.subtext, 12)
-		icon.Position = UDim2.new(0, 12, 0, 10)
+		local icon = makeIcon(b, p.icon, compact and 15 or 18, Theme.subtext, 12)
+		icon.Position = UDim2.new(0, compact and 10 or 12, 0, compact and 8 or 10)
 
 		local t = Instance.new("TextLabel")
 		t.Text = p.title
@@ -4923,7 +5028,7 @@ local function buildGUI()
 		t.TextColor3 = Theme.text
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.BackgroundTransparency = 1
-		t.Position = UDim2.new(0, 38, 0, 7)
+		t.Position = UDim2.new(0, compact and 34 or 38, 0, compact and 5 or 7)
 		t.Size = UDim2.new(1, -46, 0, 16)
 		t.ZIndex = 12
 		t.Parent = b
@@ -4936,7 +5041,7 @@ local function buildGUI()
 		d.TextXAlignment = Enum.TextXAlignment.Left
 		d.TextTruncate = Enum.TextTruncate.AtEnd
 		d.BackgroundTransparency = 1
-		d.Position = UDim2.new(0, 12, 0, 31)
+		d.Position = UDim2.new(0, compact and 10 or 12, 0, compact and 26 or 31)
 		d.Size = UDim2.new(1, -20, 0, 14)
 		d.ZIndex = 12
 		d.Parent = b
@@ -4982,14 +5087,15 @@ local function buildGUI()
 	makeInfoCard(autoTab, "sliders-horizontal", "Editable presets", "Tap a preset to apply all of its settings at once. Each preset remembers your edits: change any slider or switch while it is active and the change is saved into that preset — tap the preset again and your customized version comes back. Reset preset edits in Config restores the defaults.", nextAuto())
 
 	makeSection(autoTab, "Modules", nextAuto())
-	local gridCols = compact and 1 or 2
+	local gridCols = (compact and viewport.X < 520) and 1 or 2
+	local toggleH = compact and 38 or 42
 	local toggleGrid = Instance.new("Frame")
 	toggleGrid.BackgroundTransparency = 1
 	toggleGrid.LayoutOrder = nextAuto()
 	toggleGrid.ZIndex = 10
 	toggleGrid.Parent = autoTab
 	local gridLayout = Instance.new("UIGridLayout")
-	gridLayout.CellSize = UDim2.new(1 / gridCols, -8 * (gridCols - 1) / gridCols, 0, 42)
+	gridLayout.CellSize = UDim2.new(1 / gridCols, -8 * (gridCols - 1) / gridCols, 0, toggleH)
 	gridLayout.CellPadding = UDim2.new(0, 8, 0, 8)
 	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	gridLayout.Parent = toggleGrid
@@ -5019,7 +5125,7 @@ local function buildGUI()
 		{ "Auto Save Research", "AutoSaveResearch" },
 	}
 	local toggleRows = math.ceil(#toggleDefs / gridCols)
-	toggleGrid.Size = UDim2.new(1, 0, 0, toggleRows * 42 + (toggleRows - 1) * 8)
+	toggleGrid.Size = UDim2.new(1, 0, 0, toggleRows * toggleH + (toggleRows - 1) * 8)
 	for i, item in ipairs(toggleDefs) do
 		local key = item[2]
 		makeToggle(toggleGrid, item[1], function() return Config[key] end, function(v) Config[key] = v end, i)
@@ -5139,7 +5245,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
@@ -5237,8 +5343,8 @@ local function buildGUI()
 	local pillClose = Instance.new("TextButton")
 	pillClose.Text = ""
 	pillClose.AutoButtonColor = false
-	pillClose.Size = UDim2.new(0, 28, 0, 28)
-	pillClose.Position = UDim2.new(1, -34, 0.5, -14)
+	pillClose.Size = UDim2.new(0, compact and 34 or 28, 0, compact and 34 or 28)
+	pillClose.Position = UDim2.new(1, compact and -40 or -34, 0.5, compact and -17 or -14)
 	pillClose.BackgroundColor3 = Theme.card
 	pillClose.BackgroundTransparency = 0.4
 	pillClose.ZIndex = 53
@@ -5246,6 +5352,13 @@ local function buildGUI()
 	makeCorner(pillClose, 9)
 	local pillCloseIcon = makeIcon(pillClose, "x", 13, Theme.subtext, 54)
 	pillCloseIcon.Position = UDim2.new(0.5, -6.5, 0.5, -6.5)
+
+	local pillDrag = Instance.new("Frame")
+	pillDrag.Name = "DragArea"
+	pillDrag.Size = UDim2.new(1, compact and -42 or -38, 1, 0)
+	pillDrag.BackgroundTransparency = 1
+	pillDrag.ZIndex = 55
+	pillDrag.Parent = pill
 
 	local minimized = false
 	local animToken = 0
@@ -5345,9 +5458,57 @@ local function buildGUI()
 		end)
 	end
 
-	makeDraggable(header, function() return w, h end)
-	makeDraggable(brand, function() return w, h end)
-	makeDraggable(pill, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
+	makeDraggable(dragHandle, function() return w, h end)
+	makeDraggable(pillDrag, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
+
+	-- Resize grip in the bottom-right corner (mouse + touch)
+	local resizeGrip = Instance.new("TextButton")
+	resizeGrip.Name = "ResizeGrip"
+	resizeGrip.Text = ""
+	resizeGrip.AutoButtonColor = false
+	resizeGrip.BackgroundTransparency = 1
+	resizeGrip.AnchorPoint = Vector2.new(1, 1)
+	resizeGrip.Position = UDim2.new(1, -3, 1, -3)
+	resizeGrip.Size = UDim2.new(0, compact and 34 or 24, 0, compact and 34 or 24)
+	resizeGrip.ZIndex = 40
+	resizeGrip.Parent = main
+	local resizeMark = Instance.new("TextLabel")
+	resizeMark.Text = "\u{25E2}"
+	resizeMark.TextColor3 = Theme.muted
+	resizeMark.Font = FONT_BOLD
+	resizeMark.TextSize = compact and 16 or 13
+	resizeMark.TextXAlignment = Enum.TextXAlignment.Right
+	resizeMark.TextYAlignment = Enum.TextYAlignment.Bottom
+	resizeMark.BackgroundTransparency = 1
+	resizeMark.Size = UDim2.new(1, 0, 1, 0)
+	resizeMark.ZIndex = 41
+	resizeMark.Parent = resizeGrip
+	local resizing = false
+	local resizeStart, resizeW, resizeH = nil, 0, 0
+	resizeGrip.InputBegan:Connect(function(input)
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+		resizing = true
+		resizeStart = input.Position
+		resizeW, resizeH = w, h
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if not resizing then return end
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
+		local delta = input.Position - resizeStart
+		w = math.clamp(resizeW + delta.X, 300, math.max(300, viewport.X - 8))
+		h = math.clamp(resizeH + delta.Y, 220, math.max(220, viewport.Y - 8))
+		host.Size = UDim2.new(0, w, 0, h)
+		local x, y = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, w, h)
+		host.Position = UDim2.new(0, x, 0, y)
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if not resizing then return end
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+		resizing = false
+	end)
 
 	-- Rotating a phone or resizing the window keeps the panel inside the screen
 	if workspace.CurrentCamera then
