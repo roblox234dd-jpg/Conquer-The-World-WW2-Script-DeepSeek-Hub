@@ -7,13 +7,37 @@ Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Moder
 ## Loadscript
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua"))()
-```
-
-Mirror (jsDelivr CDN), in case raw GitHub is blocked:
-
-```lua
-loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua"))()
+local urls = {
+    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua",
+    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+    "https://cdn.statically.io/gh/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+}
+local function fetch(url)
+    local ok, res = pcall(function()
+        if type(game.HttpGetAsync) == "function" then return game:HttpGetAsync(url) end
+        return game:HttpGet(url)
+    end)
+    if ok and type(res) == "string" and #res > 1000 then return res end
+    local ok2, res2 = pcall(function()
+        local req = (type(request) == "function" and request)
+            or (type(http_request) == "function" and http_request)
+            or (type(syn) == "table" and syn.request)
+        if not req then return nil end
+        local r = req({ Url = url, Method = "GET" })
+        if type(r) == "table" then return r.Body or r.body end
+    end)
+    if ok2 and type(res2) == "string" and #res2 > 1000 then return res2 end
+    return nil
+end
+local src
+for _, url in ipairs(urls) do src = fetch(url); if src then break end end
+if not src then error("DeepSeek Hub: failed to download script (check internet / try another executor)") end
+local fn = loadstring or load
+if type(fn) ~= "function" then error("DeepSeek Hub: executor has no loadstring/load") end
+local chunk, err = fn(src)
+if not chunk then error("DeepSeek Hub: " .. tostring(err)) end
+chunk()
 ```
 
 ## Features
@@ -41,8 +65,10 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 ## Executor compatibility
 
 - Works on PC and mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar).
+- Mobile startup: no GC scanning on load, waits for game remotes even on slow phones, skips file-based icon extraction on touch devices (uses built-in glyphs), and falls back to CoreGui/gethui if PlayerGui is unavailable.
+- If startup fails, an on-screen error window shows the exact Lua error so it can be reported.
 - File APIs are optional: config saving uses `writefile`/`readfile` when present and works without them.
-- Icons use `getcustomasset` or `getsynasset`; if the executor has no asset API, the menu falls back to built-in text glyphs automatically.
+- Icons use `getcustomasset` or `getsynasset` on PC; if the executor has no asset API, the menu falls back to built-in text glyphs automatically.
 - Waits for `LocalPlayer` and `PlayerGui` on early injection, so it runs even when the executor fires before the character spawns.
 - No external dependencies, single file, plain Lua/Luau.
 
