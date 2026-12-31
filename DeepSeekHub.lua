@@ -1680,74 +1680,35 @@ local function getPreparationInfo(country)
 	local targetColor = getAttr(targetObj, "color")
 	local targetHex = typeof(targetColor) == "Color3" and targetColor:ToHex() or nil
 	local targetLand = {}
-	local borderIds = {}
 	local capacity = 0
 	local total = myDiv
 	local staged = 0
 	if cache.tiles and myHex then
+		local frontier = {}
 		for _, tile in ipairs(cache.tiles) do
-			if not isSea(tile) and targetHex and tileColorHex(tile) == targetHex then
-				targetLand[tile] = true
-			end
-		end
-		for _, tile in ipairs(cache.tiles) do
-			if not isSea(tile) and tileColorHex(tile) == myHex then
-				for _, n in ipairs(cache.adj[tile] or {}) do
-					if targetLand[n] then borderIds[tile] = true; break end
-				end
-			end
-		end
-		if next(borderIds) == nil and next(targetLand) ~= nil then
-			-- No shared land border: stage on our coastal tiles closest to the
-			-- target (naval invasion preparation).
-			local targetTiles = {}
-			for tile in pairs(targetLand) do targetTiles[#targetTiles + 1] = tile end
-			local coastal = {}
-			for _, tile in ipairs(cache.tiles) do
-				if not isSea(tile) and tileColorHex(tile) == myHex then
-					local isCoast = false
+			if not isSea(tile) then
+				local hex = tileColorHex(tile)
+				if targetHex and hex == targetHex then targetLand[tile] = true end
+				if hex == myHex then
 					for _, n in ipairs(cache.adj[tile] or {}) do
-						if isSea(n) then isCoast = true; break end
-					end
-					if isCoast then
-						local pos = tile.Position
-						local best = math.huge
-						for _, tt in ipairs(targetTiles) do
-							local d = (pos - tt.Position).Magnitude
-							if d < best then best = d end
-						end
-						coastal[#coastal + 1] = { tile = tile, dist = best }
+						if isSea(n) then frontier[tile] = true; break end
+						local nh = tileColorHex(n)
+						if nh ~= "" and nh ~= myHex then frontier[tile] = true; break end
 					end
 				end
 			end
-			table.sort(coastal, function(a, b) return a.dist < b.dist end)
-			for k = 1, math.min(12, #coastal) do borderIds[coastal[k].tile] = true end
 		end
-		local nearIds = {}
-		for b in pairs(borderIds) do
-			for _, n in ipairs(cache.adj[b] or {}) do
-				if not isSea(n) and tileColorHex(n) == myHex and not borderIds[n] then nearIds[n] = true end
-			end
-		end
-		local capacityCount = 0
-		for _ in pairs(borderIds) do capacityCount += 1 end
-		for _ in pairs(nearIds) do capacityCount += 1 end
-		capacity = capacityCount
-		local function countOwnOn(set)
-			local n = 0
-			for tile in pairs(set) do
-				for _, child in ipairs(tile:GetChildren()) do
-					if child:IsA("Model") then
-						local mc = getAttr(child, "country")
-						local cc = getAttr(child, "color")
-						local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
-						if mc == country.Name or chex == myHex then n += 1 end
-					end
+		for tile in pairs(frontier) do
+			capacity += 1
+			for _, child in ipairs(tile:GetChildren()) do
+				if child:IsA("Model") then
+					local mc = getAttr(child, "country")
+					local cc = getAttr(child, "color")
+					local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
+					if mc == country.Name or chex == myHex then staged += 1 end
 				end
 			end
-			return n
 		end
-		staged = countOwnOn(borderIds) + countOwnOn(nearIds)
 	end
 	local stagedNeed = math.max(1, math.min(math.ceil(total * 0.6), capacity > 0 and capacity or 1))
 	local armyReady = myDiv >= needDiv and myPower >= theirPower * 0.95
@@ -2811,100 +2772,63 @@ local function managerArmyMovement(country)
 			BotStatus.warPlan = table.concat(plan, ",")
 		end
 	else
-		-- 3b. Peace + active justification: line up along the border of the future enemy
-		local stagingLand = {}
-		for _, i in ipairs(landIdx) do
-			local owner = colorToCountry[hexOf[i]]
-			if owner and stagingSet[owner] then stagingLand[i] = true end
-		end
-		local borderList, borderOwn = {}, {}
-		local totalOwn = 0
-		for _, i in ipairs(landIdx) do
-			local own = ownCount[i] or 0
-			if own > 0 then totalOwn += own end
-			if hexOf[i] == myHex then
-				for _, n in ipairs(adjIdx[i]) do
-					if stagingLand[n] then
-						stagingBorder[i] = true
-						borderList[#borderList + 1] = i
-						borderOwn[i] = own
-						break
+		-- 3b. Peace preparation: spread divisions over all our borders and
+		-- coasts as guard posts instead of marching everyone to one future enemy.
+		local guardKey = country.Name .. "|peace|" .. table.concat(stagingList, ",") .. "|" .. tostring(cache.version)
+		if guardFrontCache.key ~= guardKey or (clock - guardFrontCache.t) > 8 then
+			local ids = {}
+			for _, i in ipairs(landIdx) do
+				if hexOf[i] == myHex then
+					local frontier = false
+					for _, n in ipairs(adjIdx[i]) do
+						if cache.sea and cache.sea[tileOf[n]] then frontier = true; break end
+						local h = hexOf[n]
+						if h ~= "" and h ~= myHex and not (cache.sea and cache.sea[tileOf[n]]) then frontier = true; break end
 					end
+					if frontier then ids[#ids + 1] = i end
 				end
 			end
+			guardFrontCache.t = clock; guardFrontCache.key = guardKey; guardFrontCache.ids = ids
 		end
-		if #borderList == 0 then
-			-- No shared land border: stage on the coast closest to the target
-			-- (naval invasion preparation). The front is cached for a few seconds.
-			local key = country.Name .. "|" .. table.concat(stagingList, ",") .. "|" .. tostring(cache.version)
-			if coastalFrontCache.key ~= key or (clock - coastalFrontCache.t) > 5 then
-				local targetPos = {}
-				for _, i in ipairs(landIdx) do
-					local owner = colorToCountry[hexOf[i]]
-					if owner and stagingSet[owner] then targetPos[#targetPos + 1] = tileOf[i].Position end
-				end
-				local ids = {}
-				if #targetPos > 0 then
-					local coastal = {}
-					for _, i in ipairs(landIdx) do
-						if hexOf[i] == myHex then
-							for _, n in ipairs(adjIdx[i]) do
-								if cache.sea and cache.sea[tileOf[n]] then
-									local pos = tileOf[i].Position
-									local best = math.huge
-									for _, tp in ipairs(targetPos) do
-										local d = (pos - tp).Magnitude
-										if d < best then best = d end
-									end
-									coastal[#coastal + 1] = { i = i, dist = best }
-									break
-								end
+		local wantPosts = math.min(#guardFrontCache.ids, math.max(1, #ownUnits))
+		local postKey = guardKey .. "|" .. tostring(wantPosts)
+		if guardPostCache.key ~= postKey or (clock - guardPostCache.t) > 8 then
+			local cand = guardFrontCache.ids
+			local posts = {}
+			if wantPosts > 0 then
+				local chosen = {}
+				posts[1] = cand[1]
+				chosen[cand[1]] = true
+				for _ = 2, wantPosts do
+					local bestId, bestD = nil, -1
+					for _, id in ipairs(cand) do
+						if not chosen[id] then
+							local pos = tileOf[id].Position
+							local minD = math.huge
+							for _, pid in ipairs(posts) do
+								local d = (pos - tileOf[pid].Position).Magnitude
+								if d < minD then minD = d end
 							end
+							if minD > bestD then bestD = minD; bestId = id end
 						end
 					end
-					table.sort(coastal, function(a, b) return a.dist < b.dist end)
-					for k = 1, math.min(12, #coastal) do ids[#ids + 1] = coastal[k].i end
-				end
-				coastalFrontCache.t = clock; coastalFrontCache.key = key; coastalFrontCache.ids = ids
-			end
-			for _, i in ipairs(coastalFrontCache.ids) do
-				stagingBorder[i] = true
-				borderList[#borderList + 1] = i
-				borderOwn[i] = ownCount[i] or 0
-			end
-		end
-		if #borderList == 0 then
-			BotStatus.staging = ""
-			return
-		end
-		-- Units already one tile behind the front are considered in position
-		-- and stop there instead of shuffling around the border.
-		for _, i in ipairs(borderList) do
-			for _, n in ipairs(adjIdx[i]) do
-				if hexOf[n] == myHex and not stagingBorder[n] then stagingBorder[n] = true end
-			end
-		end
-		local stagedNow = 0
-		for i in pairs(stagingBorder) do stagedNow += (ownCount[i] or 0) end
-		stagingEnough = stagedNow >= math.max(1, math.ceil(totalOwn * 0.6))
-		if not stagingEnough then
-			local cap = math.max(1, math.ceil(math.max(1, totalOwn) / #borderList))
-			local function markGoal(i)
-				dist[i] = 0
-				queue[#queue + 1] = i
-				if freeArr[i] then
-					freeDist[i] = 0
-					freeQueue[#freeQueue + 1] = i
+					if not bestId then break end
+					chosen[bestId] = true
+					posts[#posts + 1] = bestId
 				end
 			end
-			for _, i in ipairs(borderList) do
-				if borderOwn[i] < cap then markGoal(i) end
+			guardPostCache.t = clock; guardPostCache.key = postKey; guardPostCache.count = wantPosts; guardPostCache.ids = posts
+		end
+		local usedPosts = {}
+		for _, u in ipairs(ownUnits) do
+			local bestPost, bestD = nil, math.huge
+			for _, pid in ipairs(guardPostCache.ids) do
+				if not usedPosts[pid] then
+					local d = (u.tile.Position - tileOf[pid].Position).Magnitude
+					if d < bestD then bestD = d; bestPost = pid end
+				end
 			end
-			if #queue == 0 then
-				for _, i in ipairs(borderList) do markGoal(i) end
-			end
-			bfs(dist, queue, passArr)
-			bfs(freeDist, freeQueue, freeArr)
+			if bestPost then usedPosts[bestPost] = true; guardGoal[u.model] = bestPost end
 		end
 	end
 	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
@@ -3140,14 +3064,12 @@ local function managerArmyMovement(country)
 				return stepToField(i, portFree, portDist, pid)
 			end
 		end
-		if atWar then
-			local guardId = guardGoal[unit]
-			if guardId then
-				if i == guardId then return nil end
-				local step = stepToField(i, guardFree, guardDist, guardId)
-				if step then return step end
-				return nil
-			end
+		local guardId = guardGoal[unit]
+		if guardId then
+			if i == guardId then return nil end
+			local step = stepToField(i, guardFree, guardDist, guardId)
+			if step then return step end
+			return nil
 		end
 		local squadId = squadTarget[unit]
 		local squadEntry = squadId and squadTargets[squadId] or nil
@@ -6084,7 +6006,7 @@ local function buildGUI()
 	local function nextAbout() aboutOrder += 1; return aboutOrder end
 
 	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
-	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), marches divisions to its border, lines them up along the front, builds border forts, forward airfields and ships — and starts the war justification only when the army and staging are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War reserve guards all fronts: about a quarter of the divisions (at least one) stay spread along our borders and coasts instead of marching to the front", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country\n• Mobile layout: horizontal tab bar, compact rows and 2-column grids on phones, resize grip in the bottom-right corner, slider drag no longer scrolls the page\n• Window drag now works only from the grip handle (top-left), so buttons and titles no longer move the panel\n• Squad tactics: divisions form kill teams (2-5, Attack Group Size in Military) that gather around one enemy tile and attack it together; targets prefer weak defenders, urban tiles and enemy cities\n• Stacked divisions each receive orders, naval landings send 2-4 divisions together and landings attack in pairs; Auto Squads toggle in Auto tab\n• Multi-beach landings: loaded transports pick different enemy beaches (enemy cities and capitals first, then shores far from the beaches already chosen) instead of all sailing to one shore\n• Airforce: planes are built faster during war and preparation (Air Share), basic air techs are researched earlier, the first airfield is built automatically, forward airfields near the front get priority and upgrades, and planes strike only air regions their range can reach (enemy units, cities, capitals or transports near our coast) — 70% of planes from up to two airfields per strike, nukes on Bomber II\n• Preparation before war: at peace the bot picks a war target (your War Target or the best neighbour), spreads divisions over all our borders and coasts as guard posts (instead of marching everyone to one front), builds border forts, forward airfields and ships — and starts the war justification only when the army and guard posts are ready\n• Divisions move at any time, not only at war — but only when needed: they march to the prepared front, stop once enough troops are in position and stay put instead of shuffling\n• Prepare for War switch in Diplomacy tab: on = the bot picks a target and prepares (front staging, forts, forward airfields, ships) before justifying war; off = no preparation, war starts without staging\n• War Target list shows only countries present on the current map; targets without a land border are staged on the nearest coast for a naval landing\n• War reserve guards all fronts: about a quarter of the divisions (at least one) stay spread along our borders and coasts instead of marching to the front", nextAbout())
 	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
 
 	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
