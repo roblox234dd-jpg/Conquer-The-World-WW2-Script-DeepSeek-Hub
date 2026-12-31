@@ -7180,7 +7180,7 @@ local function buildGUI()
 	makeDraggable(dragHandle, host, function() return w, h end)
 	makeDraggable(pillDrag, pill, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
 	local function bindPillActivate(btn)
-		if btn and btn.Activated then
+		if btn and (btn:IsA("TextButton") or btn:IsA("ImageButton")) then
 			btn.Activated:Connect(toggleMinimize)
 		end
 	end
