@@ -29,6 +29,10 @@ local function bootUI(text, isError)
             sg.ResetOnSpawn = false
             sg.IgnoreGuiInset = true
             sg.DisplayOrder = 999998
+            pcall(function()
+                if type(syn) == "table" and type(syn.protect_gui) == "function" then syn.protect_gui(sg)
+                elseif type(protect_gui) == "function" then protect_gui(sg) end
+            end)
             sg.Parent = pg
             local f = Instance.new("Frame")
             f.Name = "Box"
@@ -75,7 +79,10 @@ local function fetch(url)
     local ok2, res2 = pcall(function()
         local req = (type(request) == "function" and request)
             or (type(http_request) == "function" and http_request)
-            or (type(syn) == "table" and syn.request)
+            or (type(http) == "table" and type(http.request) == "function" and http.request)
+            or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+            or (type(fluxus) == "table" and type(fluxus.request) == "function" and fluxus.request)
+            or (type(krnl) == "table" and type(krnl.request) == "function" and krnl.request)
         if not req then return nil end
         local r = req({ Url = url, Method = "GET" })
         if type(r) == "table" then return r.Body or r.body end
@@ -109,8 +116,10 @@ if not src then
 end
 if not src then fail("DeepSeek Hub: download failed or truncated - check internet or try another mirror/executor") end
 bootUI("DeepSeek Hub: starting...", false)
-if type(loadstring) ~= "function" then fail("DeepSeek Hub: executor has no loadstring") end
-local chunk, err = loadstring(src)
+local compile = loadstring
+if type(compile) ~= "function" then compile = load end
+if type(compile) ~= "function" then fail("DeepSeek Hub: executor has no loadstring/load") end
+local chunk, err = compile(src)
 if not chunk then fail("DeepSeek Hub: " .. tostring(err)) end
 local ok, runErr = pcall(chunk)
 if not ok then fail("DeepSeek Hub runtime: " .. tostring(runErr)) end
