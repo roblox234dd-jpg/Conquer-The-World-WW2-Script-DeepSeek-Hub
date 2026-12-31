@@ -12,10 +12,9 @@ See `parts/scriptblox_description.md` (same text as below).
 ## Script field (paste this)
 ```lua
 local urls = {
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/DeepSeekHub.lua",
     "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua",
     "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
-    "https://cdn.statically.io/gh/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
 }
 local function fetch(url)
     local ok, res = pcall(function()
