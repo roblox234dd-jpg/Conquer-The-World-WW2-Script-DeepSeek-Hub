@@ -63,7 +63,7 @@ local TweenService = game:GetService("TweenService")
 local task = task or { wait = wait, spawn = spawn, delay = delay }
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-	for _ = 1, 300 do
+	for _ = 1, 600 do
 		task.wait(0.1)
 		LocalPlayer = Players.LocalPlayer
 		if LocalPlayer then break end
@@ -88,6 +88,84 @@ local function isCurrentGeneration()
 	return cur == MY_GEN
 end
 
+function DeepSeekGuiParent()
+	local okH, hui = pcall(function()
+		if type(gethui) == "function" then return gethui() end
+		return nil
+	end)
+	if okH and hui then return hui end
+	local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+	if okC and cg then return cg end
+	local lp = Players.LocalPlayer
+	if lp then
+		local pg = lp:FindFirstChild("PlayerGui")
+		if pg then return pg end
+	end
+	return nil
+end
+
+function DeepSeekBootUI(text)
+	pcall(function()
+		local pg = DeepSeekGuiParent()
+		if not pg then return end
+		local sg = pg:FindFirstChild("DeepSeekHubBoot")
+		if not sg then
+			sg = Instance.new("ScreenGui")
+			sg.Name = "DeepSeekHubBoot"
+			sg.ResetOnSpawn = false
+			sg.IgnoreGuiInset = true
+			sg.DisplayOrder = 999998
+			sg.Parent = pg
+			local f = Instance.new("Frame")
+			f.Name = "Box"
+			f.Size = UDim2.new(0, 280, 0, 46)
+			f.Position = UDim2.new(0.5, -140, 0, 12)
+			f.BackgroundColor3 = Color3.fromRGB(11, 14, 21)
+			f.BackgroundTransparency = 0.05
+			f.BorderSizePixel = 0
+			f.Parent = sg
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 10)
+			corner.Parent = f
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Color3.fromRGB(80, 120, 255)
+			stroke.Transparency = 0.3
+			stroke.Thickness = 1
+			stroke.Parent = f
+			local lbl = Instance.new("TextLabel")
+			lbl.Name = "Text"
+			lbl.Size = UDim2.new(1, -20, 1, 0)
+			lbl.Position = UDim2.new(0, 10, 0, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.TextColor3 = Color3.fromRGB(230, 236, 255)
+			lbl.Font = Enum.Font.GothamMedium
+			lbl.TextSize = 13
+			lbl.TextWrapped = true
+			lbl.Text = text or "DeepSeek Hub: loading..."
+			lbl.Parent = f
+		else
+			local box = sg:FindFirstChild("Box")
+			local lbl = box and box:FindFirstChild("Text")
+			if lbl then lbl.Text = text or "" end
+		end
+	end)
+end
+
+function DeepSeekHideBoot()
+	pcall(function()
+		local pg = DeepSeekGuiParent()
+		local boot = pg and pg:FindFirstChild("DeepSeekHubBoot")
+		if boot then boot:Destroy() end
+	end)
+end
+
+function DeepSeekViewportSize()
+	local okC, cam = pcall(function() return workspace.CurrentCamera end)
+	if okC and cam and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0 then return cam.ViewportSize end
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then return Vector2.new(720, 1280) end
+	return Vector2.new(1280, 720)
+end
+
 -- ============================================================================
 -- Remotes
 -- ============================================================================
@@ -95,7 +173,7 @@ function DeepSeekWaitChild(parent, name, tries)
 	if not parent then return nil end
 	local found = parent:FindFirstChild(name)
 	if found then return found end
-	local limit = tries or 240
+	local limit = tries or 8
 	for _ = 1, limit do
 		local ok, res = pcall(function() return parent:WaitForChild(name, 0.5) end)
 		if ok and res then return res end
@@ -106,6 +184,7 @@ function DeepSeekWaitChild(parent, name, tries)
 	return parent:FindFirstChild(name)
 end
 
+DeepSeekBootUI("DeepSeek Hub: loading game data...")
 local RS = ReplicatedStorage
 local Common = DeepSeekWaitChild(RS, "Common")
 local Countries = DeepSeekWaitChild(RS, "Countries")
@@ -124,6 +203,7 @@ local StrikeRemotes = DeepSeekWaitChild(RS, "Strikes")
 local ProductionRemotes = DeepSeekWaitChild(RS, "Production")
 local ServersRemotes = DeepSeekWaitChild(RS, "Servers")
 local DailyRewardRemotes = DeepSeekWaitChild(RS, "DailyReward")
+DeepSeekBootUI("DeepSeek Hub: starting menu...")
 
 local function safeRequire(parent, name)
 	if not parent then return nil end
@@ -5243,22 +5323,7 @@ local function pctText(v)
 end
 
 local function buildGUI()
-	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
-	if not playerGui then
-		local okP, pg = pcall(function() return LocalPlayer:WaitForChild("PlayerGui", 10) end)
-		if okP then playerGui = pg end
-	end
-	if not playerGui then
-		local okH, hui = pcall(function()
-			if type(gethui) == "function" then return gethui() end
-			return nil
-		end)
-		if okH and hui then playerGui = hui end
-	end
-	if not playerGui then
-		local okC, cg = pcall(function() return game:GetService("CoreGui") end)
-		if okC then playerGui = cg end
-	end
+	local playerGui = DeepSeekGuiParent()
 	if not playerGui then return end
 	local old = playerGui:FindFirstChild("DeepSeekHub")
 	if old then old:Destroy() end
@@ -5266,7 +5331,7 @@ local function buildGUI()
 	table.clear(controlRegistry)
 	table.clear(presetCardRefreshers)
 
-	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local viewport = DeepSeekViewportSize()
 	local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 	local compact = touchOnly or viewport.X < 700 or viewport.Y < 480
 	local function layoutSize(vp)
@@ -5288,7 +5353,7 @@ local function buildGUI()
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = true
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	screenGui.DisplayOrder = 100
+	screenGui.DisplayOrder = 999999
 	screenGui.Parent = playerGui
 
 	local host = Instance.new("Frame")
@@ -7006,23 +7071,38 @@ local function buildGUI()
 	end)
 
 	-- Rotating a phone or resizing the window keeps the panel inside the screen
-	if workspace.CurrentCamera then
-		workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-			local cam = workspace.CurrentCamera
-			if not cam or not screenGui.Parent then return end
-			local vp = cam.ViewportSize
-			viewport = vp
-			w, h = layoutSize(vp)
-			if minimized then
-				local x, y = clampToViewport(pill.Position.X.Offset, pill.Position.Y.Offset, PILL_W, PILL_H)
-				pill.Position = UDim2.new(0, x, 0, y)
-			else
-				host.Size = UDim2.new(0, w, 0, h)
-				local x, y = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, w, h)
-				host.Position = UDim2.new(0, x, 0, y)
-			end
-		end)
+	local function recenter()
+		local cam = workspace.CurrentCamera
+		if not cam or not screenGui.Parent then return end
+		local vp = cam.ViewportSize
+		if vp.X <= 0 or vp.Y <= 0 then return end
+		viewport = vp
+		w, h = layoutSize(vp)
+		if minimized then
+			local x, y = clampToViewport(pill.Position.X.Offset, pill.Position.Y.Offset, PILL_W, PILL_H)
+			pill.Position = UDim2.new(0, x, 0, y)
+		else
+			host.Size = UDim2.new(0, w, 0, h)
+			local x, y = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, w, h)
+			host.Position = UDim2.new(0, x, 0, y)
+		end
 	end
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(recenter)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		local cam = workspace.CurrentCamera
+		if cam then
+			cam:GetPropertyChangedSignal("ViewportSize"):Connect(recenter)
+			recenter()
+		end
+	end)
+	task.spawn(function()
+		for _ = 1, 50 do
+			if workspace.CurrentCamera then recenter(); break end
+			task.wait(0.1)
+		end
+	end)
 end
 
 -- ============================================================================
@@ -7030,11 +7110,7 @@ end
 -- ============================================================================
 function DeepSeekShowError(message)
 	pcall(function()
-		local pg = LocalPlayer:FindFirstChild("PlayerGui")
-		if not pg then
-			local okC, cg = pcall(function() return game:GetService("CoreGui") end)
-			if okC then pg = cg end
-		end
+		local pg = DeepSeekGuiParent()
 		if not pg then return end
 		local old = pg:FindFirstChild("DeepSeekHubError")
 		if old then old:Destroy() end
@@ -7087,7 +7163,10 @@ local function main()
 	local okGui, guiErr = pcall(buildGUI)
 	if not okGui then
 		warn("[DeepSeek Hub] GUI error: " .. tostring(guiErr))
+		DeepSeekHideBoot()
 		DeepSeekShowError(guiErr)
+	else
+		DeepSeekHideBoot()
 	end
 	pcall(loadConfig)
 	BotStatus.phase = "running"
