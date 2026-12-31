@@ -2538,6 +2538,8 @@ local function attackScore(attackerModel, defenderModel, tile)
 	if aScore > 0 and dScore > 0 then
 		score += math.clamp(aScore / dScore - 1, -0.8, 3) * 150
 	end
+	local dHp = tonumber(DSHUtil.getAttr(defenderModel, "health", 100)) or 100
+	if dHp <= 60 then score += (60 - dHp) * 6 end
 	if urban then score += 60 end
 	return score
 end
@@ -2557,6 +2559,7 @@ local ORDER_COOLDOWN = 1.15
  DSHState.embarkGoal = setmetatable({}, { __mode = "k" })
  DSHState.defendGoal = setmetatable({}, { __mode = "k" })
  DSHState.squadAssign = setmetatable({}, { __mode = "k" })
+ DSHState.capitalGuard = setmetatable({}, { __mode = "k" })
  DSHState.lastUnitOrder = setmetatable({}, { __mode = "k" })
  DSHState.pendingUnit = setmetatable({}, { __mode = "k" })
  DSHState.lastEmbarkAssign = -1000
@@ -2665,6 +2668,63 @@ local function managerArmyMovement(country)
 		end
 	end
 
+	-- Capital garrison: never empty the capital while at war. Keep 1 division
+	-- at home, or up to 3 when an enemy is next to the capital; these units
+	-- stay on/near the capital instead of chasing the front.
+	local capitalId, capitalName = nil, nil
+	local ownCities = DSHUtil.getChild(country, "Cities")
+	if ownCities then
+		for _, city in ipairs(ownCities:GetChildren()) do
+			if DSHUtil.getAttr(city, "isCapital") == true then
+				local tn = DSHUtil.getAttr(city, "tileName")
+				if tn ~= nil then
+					capitalName = tostring(tn)
+					capitalId = nameToIdx[capitalName]
+				end
+				break
+			end
+		end
+	end
+	local capitalThreat = false
+	if capitalId then
+		for _, n in ipairs(adjIdx[capitalId]) do
+			if enemyModelOn[n] or (atWar and enemyLand[n]) then capitalThreat = true; break end
+		end
+	end
+	for model in pairs(DSHState.capitalGuard) do
+		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.capitalGuard[model] = nil end
+	end
+	if atWar and capitalId and #ownUnits > 0 then
+		local wantCap = 1
+		if #ownUnits <= 2 then
+			wantCap = capitalThreat and #ownUnits or 1
+		elseif capitalThreat then
+			wantCap = math.min(3, #ownUnits - 1)
+		end
+		local capPos = tileOf[capitalId].Position
+		local ranked = {}
+		for _, u in ipairs(ownUnits) do
+			if u.hp > 0 then
+				local wasGuard = DSHState.capitalGuard[u.model] == true
+				local d = (u.tile.Position - capPos).Magnitude
+				if u.id == capitalId then d = -100 end
+				ranked[#ranked + 1] = { u = u, d = d, guard = wasGuard and 0 or 1 }
+			end
+		end
+		table.sort(ranked, function(a, b)
+			if a.guard ~= b.guard then return a.guard < b.guard end
+			if a.d ~= b.d then return a.d < b.d end
+			return tostring(a.u.model.Name) < tostring(b.u.model.Name)
+		end)
+		local pickedCap = {}
+		for k = 1, math.min(wantCap, #ranked) do pickedCap[ranked[k].u.model] = true end
+		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = pickedCap[u.model] == true or nil end
+		BotStatus.capital = capitalName and ("guard:" .. tostring(wantCap)) or ""
+	else
+		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = nil end
+		BotStatus.capital = ""
+	end
+
 	-- Reaction: an enemy fleet with loaded transports next to our coast is
 	-- about to land. Rush the nearest healthy divisions to that beach tile.
 	local defendTiles = {}
@@ -2718,7 +2778,7 @@ local function managerArmyMovement(country)
 			if assigned < 2 then
 				local candidates = {}
 				for _, u in ipairs(ownUnits) do
-					if not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and u.hp > 35 then
+					if not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and not DSHState.capitalGuard[u.model] and u.hp > 35 then
 						local dist = (u.tile.Position - d.tile.Position).Magnitude
 						if dist < 90 then candidates[#candidates + 1] = { u = u, d = dist } end
 					end
@@ -2811,7 +2871,7 @@ local function managerArmyMovement(country)
 						local portPos = tileOf[p.id].Position
 						local candidates = {}
 						for _, u in ipairs(ownUnits) do
-							if not DSHState.embarkGoal[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
+							if not DSHState.embarkGoal[u.model] and not DSHState.capitalGuard[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
 								candidates[#candidates + 1] = u
 							end
 						end
@@ -3229,7 +3289,7 @@ local function managerArmyMovement(country)
 			if reserveCount > 0 then
 				local cand = {}
 				for _, u in ipairs(ownUnits) do
-					if DSHState.embarkGoal[u.model] == nil then
+					if DSHState.embarkGoal[u.model] == nil and not DSHState.capitalGuard[u.model] then
 						local wasReserve = DSHState.unitReserve[u.model] == true
 						local d = freeDist[u.id] or dist[u.id] or 1e9
 						local prio = wasReserve and 3 or 1
@@ -3315,7 +3375,7 @@ local function managerArmyMovement(country)
 			end
 			local unassigned = 0
 			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and not assign[u.model] and DSHState.embarkGoal[u.model] == nil then
+				if not reserveSet[u.model] and not assign[u.model] and DSHState.embarkGoal[u.model] == nil and not DSHState.capitalGuard[u.model] then
 					reserveSet[u.model] = true
 					unassigned += 1
 				end
@@ -3504,11 +3564,13 @@ local function managerArmyMovement(country)
 	-- 5. Flanking: a defender splits its damage between every attacker, so a
 	-- tile held by an enemy unit is only attacked when enough healthy neighbours
 	-- can hit it together — a lone attacker retreats at 20 health and the
-	-- defender heals back to full.
+	-- defender heals back to full. A weakened enemy (<= 60 hp) is finished by
+	-- one healthy division alone: waiting for a second attacker lets it heal
+	-- back to full and retreat out of reach.
 	local attackPower = {}
 	if atWar then
 		for _, u in ipairs(ownUnits) do
-			if u.hp > 20.5 and u.state ~= "Attacking" and u.state ~= "Defending" then
+			if u.hp > 20.5 and u.state ~= "Attacking" and u.state ~= "Defending" and not DSHState.capitalGuard[u.model] then
 				for _, n in ipairs(adjIdx[u.id]) do
 					if enemyLand[n] and enemyModelOn[n] then
 						local entry = attackPower[n]
@@ -3553,7 +3615,7 @@ local function managerArmyMovement(country)
 				local nearest = 1e9
 				local tileEnemy = enemyOfTile[n]
 				for _, u in ipairs(ownUnits) do
-					if u.hp > 30 and not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == tileEnemy) then
+					if u.hp > 30 and not DSHState.capitalGuard[u.model] and not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == tileEnemy) then
 						local d = (u.tile.Position - tileOf[n].Position).Magnitude
 						if d < nearest then nearest = d end
 					end
@@ -3587,7 +3649,7 @@ local function managerArmyMovement(country)
 			local members, used = {}, {}
 			local cEnemy = enemyOfTile[c.id]
 			for _, u in ipairs(ownUnits) do
-				if not assigned[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and DSHState.squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
+				if not assigned[u.model] and not DSHState.capitalGuard[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and DSHState.squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
 					local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 					if d < 170 then members[#members + 1] = u; used[u.model] = true end
 				end
@@ -3595,7 +3657,7 @@ local function managerArmyMovement(country)
 			if #members < squadSize then
 				local units = {}
 				for _, u in ipairs(ownUnits) do
-					if not assigned[u.model] and not used[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
+					if not assigned[u.model] and not used[u.model] and not DSHState.capitalGuard[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
 						local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
 						if d < 150 then units[#units + 1] = { u = u, d = d } end
 					end
@@ -3608,7 +3670,7 @@ local function managerArmyMovement(country)
 				end
 			end
 			local minMembers = math.min(2, squadSize)
-			if #members >= minMembers or (#members >= 1 and c.defHp <= 40) then
+			if #members >= minMembers or (#members >= 1 and c.defHp <= 60) then
 				picked += 1
 				for _, u in ipairs(members) do
 					assigned[u.model] = true
@@ -3635,6 +3697,18 @@ local function managerArmyMovement(country)
 			bfs(aFree, afq, freeArr)
 			entry.dist = aDist
 			entry.freeDist = aFree
+		end
+	end
+
+	local capitalDist, capitalFree = {}, {}
+	if capitalId then
+		capitalDist[capitalId] = 0
+		local cq = { capitalId }
+		bfs(capitalDist, cq, passArr)
+		if freeArr[capitalId] then
+			capitalFree[capitalId] = 0
+			local cfq = { capitalId }
+			bfs(capitalFree, cfq, freeArr)
 		end
 	end
 
@@ -3682,6 +3756,12 @@ local function managerArmyMovement(country)
 	end
 
 	local function pickTarget(i, unit)
+		if DSHState.capitalGuard[unit] then
+			if not capitalId or i == capitalId then return nil end
+			local step = stepToField(i, capitalFree, capitalDist, capitalId)
+			if step then return step end
+			return nil
+		end
 		local defendName = DSHState.defendGoal[unit]
 		if defendName then
 			local did = nameToIdx[defendName]
@@ -3775,6 +3855,7 @@ local function managerArmyMovement(country)
 				local enough = (readyCount >= 1 and (readyPower >= needPower or unitHp >= 40 or defHp <= 45))
 					or readyCount >= 2
 					or already >= 1
+					or defHp <= 60
 					or (squadSize <= 1 and readyPower >= (defHp - 10) * 1.5)
 				if enough then return squadId end
 			end
@@ -3803,6 +3884,7 @@ local function managerArmyMovement(country)
 							or already >= 1
 							or unitHp >= 30
 							or count >= 2
+							or defHp <= 60
 					end
 				else
 					valid = not claimed[n]
