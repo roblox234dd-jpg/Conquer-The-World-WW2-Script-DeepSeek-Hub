@@ -12,16 +12,17 @@ See `parts/scriptblox_description.md` (same text as below).
 ## Script field (paste this)
 ```lua
 local urls = {
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/DeepSeekHub.lua",
-    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
-    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua",
+    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
+    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
 }
-local function fetch(url)
+local src
+for _, url in ipairs(urls) do
     local ok, res = pcall(function()
         if type(game.HttpGetAsync) == "function" then return game:HttpGetAsync(url) end
         return game:HttpGet(url)
     end)
-    if ok and type(res) == "string" and #res > 1000 then return res end
+    if ok and type(res) == "string" and #res > 500 then src = res; break end
     local ok2, res2 = pcall(function()
         local req = (type(request) == "function" and request)
             or (type(http_request) == "function" and http_request)
@@ -30,12 +31,9 @@ local function fetch(url)
         local r = req({ Url = url, Method = "GET" })
         if type(r) == "table" then return r.Body or r.body end
     end)
-    if ok2 and type(res2) == "string" and #res2 > 1000 then return res2 end
-    return nil
+    if ok2 and type(res2) == "string" and #res2 > 500 then src = res2; break end
 end
-local src
-for _, url in ipairs(urls) do src = fetch(url); if src then break end end
-if not src then error("DeepSeek Hub: failed to download script (check internet / try another executor)") end
+if not src then error("DeepSeek Hub: loader download failed - check internet or try another mirror") end
 local fn = loadstring or load
 if type(fn) ~= "function" then error("DeepSeek Hub: executor has no loadstring/load") end
 local chunk, err = fn(src)
