@@ -6911,6 +6911,7 @@ local function buildGUI()
 	pillTitle.Font = DSHGui.FONTS.bold
 	pillTitle.TextSize = compact and 11 or 13
 	pillTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pillTitle.Active = true
 	pillTitle.BackgroundTransparency = 1
 	pillTitle.Position = UDim2.new(0, compact and 34 or 46, 0, compact and 5 or 7)
 	pillTitle.Size = UDim2.new(1, compact and -64 or -90, 0, compact and 12 or 16)
@@ -6946,6 +6947,7 @@ local function buildGUI()
 	pillHint.TextColor3 = DSHGui.Theme.subtext
 	pillHint.Font = Enum.Font.GothamBold
 	pillHint.TextSize = compact and 8 or 10
+	pillHint.Active = true
 	pillHint.BackgroundTransparency = 1
 	pillHint.Position = UDim2.new(1, compact and -44 or -56, 0.5, compact and -6 or -8)
 	pillHint.Size = UDim2.new(0, compact and 14 or 18, 0, compact and 12 or 16)
@@ -6965,11 +6967,14 @@ local function buildGUI()
 	local pillCloseIcon = DSHGui.makeIcon(pillClose, "x", compact and 10 or 13, DSHGui.Theme.subtext, 54)
 	pillCloseIcon.Position = UDim2.new(0.5, compact and -5 or -6.5, 0.5, compact and -5 or -6.5)
 
-	local pillDrag = Instance.new("Frame")
+	local pillDrag = Instance.new("TextButton")
 	pillDrag.Name = "DragArea"
+	pillDrag.Text = ""
+	pillDrag.AutoButtonColor = false
 	pillDrag.Size = UDim2.new(1, compact and -30 or -38, 1, 0)
 	pillDrag.BackgroundTransparency = 1
 	pillDrag.ZIndex = 55
+	pillDrag.Active = true
 	pillDrag.Parent = pill
 
 	local minimized = false
@@ -7021,6 +7026,13 @@ local function buildGUI()
 		end
 	end
 
+	local lastMinToggle = 0
+	local function toggleMinimize()
+		local now = os.clock()
+		if now - lastMinToggle < 0.25 then return end
+		lastMinToggle = now
+		setMinimized(not minimized)
+	end
 	minBtn.Activated:Connect(function() setMinimized(true) end)
 	closeBtn.Activated:Connect(function() setMinimized(true) end)
 	pillClose.Activated:Connect(function()
@@ -7044,7 +7056,7 @@ local function buildGUI()
 			dragStart = input.Position
 			startPos = target.Position
 		end)
-		UserInputService.InputChanged:Connect(function(input)
+		handle.InputChanged:Connect(function(input)
 			if not dragging then return end
 			local ut = input.UserInputType
 			if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
@@ -7056,7 +7068,7 @@ local function buildGUI()
 				target.Position = UDim2.new(0, x, 0, y)
 			end
 		end)
-		UserInputService.InputEnded:Connect(function(input)
+		handle.InputEnded:Connect(function(input)
 			if not dragging then return end
 			local ut = input.UserInputType
 			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
@@ -7075,6 +7087,42 @@ local function buildGUI()
 	makeDraggable(headerDrag, host, function() return w, h end)
 	makeDraggable(dragHandle, host, function() return w, h end)
 	makeDraggable(pillDrag, pill, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
+	local function bindPillActivate(btn)
+		if btn and btn.Activated then
+			btn.Activated:Connect(toggleMinimize)
+		end
+	end
+	bindPillActivate(pill)
+	bindPillActivate(pillDrag)
+	bindPillActivate(pillHint)
+	bindPillActivate(pillTitle)
+	bindPillActivate(pillLogo)
+	bindPillActivate(pillDot)
+	local pillTapStart = nil
+	pill.InputBegan:Connect(function(input)
+		local ut = input.UserInputType
+		if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then pillTapStart = input.Position end
+	end)
+	pill.InputEnded:Connect(function(input)
+		if not pillTapStart then return end
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then return end
+		local d = input.Position - pillTapStart
+		pillTapStart = nil
+		if math.abs(d.X) < 12 and math.abs(d.Y) < 12 then toggleMinimize() end
+	end)
+	pillDrag.InputBegan:Connect(function(input)
+		local ut = input.UserInputType
+		if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then pillTapStart = input.Position end
+	end)
+	pillDrag.InputEnded:Connect(function(input)
+		if not pillTapStart then return end
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then return end
+		local d = input.Position - pillTapStart
+		pillTapStart = nil
+		if math.abs(d.X) < 12 and math.abs(d.Y) < 12 then toggleMinimize() end
+	end)
 
 	-- Resize grip in the bottom-right corner (mouse + touch)
 	local resizeGrip = Instance.new("TextButton")
