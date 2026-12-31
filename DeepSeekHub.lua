@@ -3436,17 +3436,18 @@ local function managerAirforce(country)
 		end
 	end
 	if #airfields == 0 then
-		-- No airfield yet: construct the first one in our capital. The upgrade
-		-- remote also builds level 1 in some versions; otherwise try a matching
-		-- build remote if the game exposes one.
+		-- No airfield yet: construct the first one in our capital. Try the
+		-- airport build remote first, then the upgrade remote (it also builds
+		-- level 1 in some versions) and any matching build remote.
 		if bestCity and money >= baseCost + 15000 + wish and canCall("airfieldBuild", 20) then
-			local ok = invoke(PlanesRemotes.TryUpgradeAirfield, bestCity)
-			if ok == false then
+			local ok = invoke(PlanesRemotes.TryBuildAiport, bestCity)
+			if not ok then ok = invoke(PlanesRemotes.TryUpgradeAirfield, bestCity) end
+			if not ok then
 				for _, rem in ipairs(PlanesRemotes:GetChildren()) do
 					local lname = string.lower(rem.Name)
-					if rem:IsA("RemoteFunction") and string.find(lname, "airfield", 1, true)
+					if rem:IsA("RemoteFunction") and (string.find(lname, "airport", 1, true) or string.find(lname, "airfield", 1, true))
 						and (string.find(lname, "build", 1, true) or string.find(lname, "construct", 1, true)
-							or string.find(lname, "purchase", 1, true) or string.find(lname, "create", 1, true)) then
+						or string.find(lname, "purchase", 1, true) or string.find(lname, "create", 1, true)) then
 						ok = invoke(rem, bestCity)
 						if ok then break end
 					end
