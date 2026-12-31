@@ -1555,23 +1555,42 @@ local function managerGovernment(country)
 	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
 	if Config.ResearchFocus then
 		local reserve = 10 + stabilityPPReserve(country)
+		local function focusReady(f)
+			local reqs = DSHUtil.jdec(DSHUtil.getAttr(f, "required"), {})
+			for _, reqName in ipairs(reqs) do
+				local rf = focuses:FindFirstChild(reqName)
+				if not rf or DSHUtil.getAttr(rf, "progress", 0) ~= 1 then return false end
+			end
+			return true
+		end
+		local function firstMissing(reqName)
+			local rf = focuses:FindFirstChild(reqName)
+			if not rf or DSHUtil.getAttr(rf, "progress", 0) == 1 then return nil end
+			local reqs = DSHUtil.jdec(DSHUtil.getAttr(rf, "required"), {})
+			for _, rn in ipairs(reqs) do
+				local sub = firstMissing(rn)
+				if sub then return sub end
+			end
+			return rf
+		end
 		for _, focus in ipairs(focuses:GetChildren()) do
 			if focus:IsA("ObjectValue") and DSHUtil.getAttr(focus, "progress", 0) < 1 then
 				local lines = DSHUtil.jdec(DSHUtil.getAttr(focus, "effectLines"), nil)
 				local ftext = string.lower(tostring(focus.Name))
 				if type(lines) == "table" then for _, line in ipairs(lines) do ftext = ftext .. " " .. string.lower(tostring(line)) end end
 				if string.find(ftext, "research speed", 1, true) then
+					local target = nil
 					local required = DSHUtil.jdec(DSHUtil.getAttr(focus, "required"), {})
-					local ok = true
 					for _, reqName in ipairs(required) do
-						local reqFocus = focuses:FindFirstChild(reqName)
-						if not reqFocus or DSHUtil.getAttr(reqFocus, "progress", 0) ~= 1 then ok = false; break end
+						target = firstMissing(reqName)
+						if target then break end
 					end
-					if ok then
-						local cost = DSHUtil.getAttr(focus, "ppCost", 0) or 0
-						if pp >= cost + reserve then DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStartFocus, focus); DSHUtil.markAction() end
-						return
+					target = target or focus
+					if focusReady(target) then
+						local cost = DSHUtil.getAttr(target, "ppCost", 0) or 0
+						if pp >= cost + reserve then DSHUtil.invoke(DSHRemotes.GovernmentRemotes.TryStartFocus, target); DSHUtil.markAction() end
 					end
+					return
 				end
 			end
 		end
