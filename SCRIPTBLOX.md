@@ -14,15 +14,34 @@ See `parts/scriptblox_description.md` (same text as below).
 local urls = {
     "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
     "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@main/DeepSeekHub.lua",
+    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
+    "https://cdn.statically.io/gh/roblox234dd-jpg/DeepSeekHub/main/DeepSeekHub.lua",
 }
-local src
-for _, url in ipairs(urls) do
-    local ok, res = pcall(function() return game:HttpGet(url) end)
-    if ok and type(res) == "string" and #res > 1000 then src = res break end
+local function fetch(url)
+    local ok, res = pcall(function()
+        if type(game.HttpGetAsync) == "function" then return game:HttpGetAsync(url) end
+        return game:HttpGet(url)
+    end)
+    if ok and type(res) == "string" and #res > 1000 then return res end
+    local ok2, res2 = pcall(function()
+        local req = (type(request) == "function" and request)
+            or (type(http_request) == "function" and http_request)
+            or (type(syn) == "table" and syn.request)
+        if not req then return nil end
+        local r = req({ Url = url, Method = "GET" })
+        if type(r) == "table" then return r.Body or r.body end
+    end)
+    if ok2 and type(res2) == "string" and #res2 > 1000 then return res2 end
+    return nil
 end
-if not src then error("DeepSeek Hub: failed to download script") end
+local src
+for _, url in ipairs(urls) do src = fetch(url); if src then break end end
+if not src then error("DeepSeek Hub: failed to download script (check internet / try another executor)") end
 local fn = loadstring or load
-fn(src)()
+if type(fn) ~= "function" then error("DeepSeek Hub: executor has no loadstring/load") end
+local chunk, err = fn(src)
+if not chunk then error("DeepSeek Hub: " .. tostring(err)) end
+chunk()
 ```
 
 ## Thumbnail
@@ -65,7 +84,7 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 ```
 
 ## Compatibility
-Works on PC & mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar). No external dependencies, single file, plain Lua/Luau. Icons fall back to text glyphs if the executor has no getcustomasset; config works with or without file APIs.
+Works on PC & mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar). No external dependencies, single file, plain Lua/Luau. Mobile startup waits for remotes, skips file icon extraction on touch devices (text glyph fallback) and shows an on-screen error if startup fails. Icons fall back to text glyphs if the executor has no getcustomasset; config works with or without file APIs.
 
 ## Links
 - GitHub (open source, MIT): https://github.com/roblox234dd-jpg/DeepSeekHub
