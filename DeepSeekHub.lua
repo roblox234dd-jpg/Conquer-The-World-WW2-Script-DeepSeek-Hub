@@ -1134,7 +1134,7 @@ local function budgetAdjustedWeights(country, weights)
 			DSHState.cheapestTechCache.price = cheapest
 		end
 		if cheapest then
-			local need = cheapest + 1000 - money
+			local need = cheapest - money
 			if need > savingsNeed then savingsNeed = need end
 		end
 	end
@@ -1201,7 +1201,7 @@ local function budgetAdjustedWeights(country, weights)
 	end
 	if savingsNeed > 0 then
 		local scale = 0.5 + (Config.ResearchShare or 50) / 100
-		local capSave = atWarNow and 2200 or 4000
+		local capSave = atWarNow and 5000 or 12000
 		margin += math.clamp(savingsNeed / 6 * scale, 0, capSave)
 	end
 	local clock = os.clock()
@@ -1429,7 +1429,7 @@ local function managerResearch(country)
 	for _, info in ipairs(rest) do ordered[#ordered + 1] = info end
 
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local reserve = 400 + math.floor((100 - Config.ResearchShare) * 8)
+	local reserve = math.floor((100 - Config.ResearchShare) * 2)
 	local canBuyNow = DSHUtil.canCall("techBuy", 0.3)
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
@@ -2694,11 +2694,11 @@ local function managerArmyMovement(country)
 	for model in pairs(DSHState.capitalGuard) do
 		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.capitalGuard[model] = nil end
 	end
-	if atWar and capitalId and #ownUnits > 0 then
+	if capitalId and #ownUnits > 0 then
 		local wantCap = 1
-		if #ownUnits <= 2 then
+		if atWar and #ownUnits <= 2 then
 			wantCap = capitalThreat and #ownUnits or 1
-		elseif capitalThreat then
+		elseif atWar and capitalThreat then
 			wantCap = math.min(3, #ownUnits - 1)
 		end
 		local capPos = tileOf[capitalId].Position
