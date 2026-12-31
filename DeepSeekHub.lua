@@ -1134,7 +1134,7 @@ local function budgetAdjustedWeights(country, weights)
 			DSHState.cheapestTechCache.price = cheapest
 		end
 		if cheapest then
-			local need = cheapest + 5000 - money
+			local need = cheapest + 1000 - money
 			if need > savingsNeed then savingsNeed = need end
 		end
 	end
@@ -1429,7 +1429,7 @@ local function managerResearch(country)
 	for _, info in ipairs(rest) do ordered[#ordered + 1] = info end
 
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local reserve = 2000 + math.floor((100 - Config.ResearchShare) * 40)
+	local reserve = 400 + math.floor((100 - Config.ResearchShare) * 8)
 	local canBuyNow = DSHUtil.canCall("techBuy", 0.3)
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
@@ -7366,6 +7366,17 @@ local function main()
 	pcall(loadConfig)
 	BotStatus.phase = "running"
 	DSHUtil.publishStatus()
+
+	task.spawn(function()
+		while isCurrentGeneration() do
+			local ok, err = pcall(function()
+				local country = getMyCountry()
+				if country and Config.AutoResearch then managerResearch(country) end
+			end)
+			if not ok then DSHUtil.logError("researchFast", err) end
+			task.wait(0.15)
+		end
+	end)
 
 	local tick = 0
 	while true do

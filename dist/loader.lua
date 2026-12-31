@@ -1,5 +1,6 @@
 local bases = {
     "https://raw.githubusercontent.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub/main/",
+    "https://github.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub/raw/main/",
     "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub@latest/",
     "https://raw.githack.com/roblox234dd-jpg/Conquer-The-World-WW2-Script-DeepSeek-Hub/main/",
     "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/",
