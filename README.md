@@ -26,6 +26,14 @@ loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub
 - Auto tab presets: Classic, Normal, Aggressive, Money, Naval — one tap applies all settings; every preset remembers your edits (Reset preset edits in Config restores defaults)
 - Module switches: choose what the bot does automatically, including Auto Defend Coast, Auto Hunt Fleets, Auto Save Research
 
+## Executor compatibility
+
+- Works on PC and mobile executors (Synapse, Wave, Delta, Codex, Arceus X, Fluxus, Solara and similar).
+- File APIs are optional: config saving uses `writefile`/`readfile` when present and works without them.
+- Icons use `getcustomasset` or `getsynasset`; if the executor has no asset API, the menu falls back to built-in text glyphs automatically.
+- Waits for `LocalPlayer` and `PlayerGui` on early injection, so it runs even when the executor fires before the character spawns.
+- No external dependencies, single file, plain Lua/Luau.
+
 ## Settings
 
 - Config is stored in `DeepSeekHubConfig.json` and saved automatically when you change a setting.
