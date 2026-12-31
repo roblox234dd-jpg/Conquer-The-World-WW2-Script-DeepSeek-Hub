@@ -415,6 +415,7 @@ local BotStatus = {
 	reaction = "",
 	staging = "",
 	warPlan = "",
+	userWars = "",
 	actions = 0,
 	startedAt = os.time(),
 }
@@ -442,7 +443,7 @@ end
 
 local function publishStatus()
 	local text = string.format(
-		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s",
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
 		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
 		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
@@ -454,7 +455,8 @@ local function publishStatus()
 		((BotStatus.stability and (BotStatus.stability < 55 or (BotStatus.tension or 0) > 0)) and (" | stab=" .. tostring(BotStatus.stability) .. ((BotStatus.tension or 0) > 0 and ("/tension=" .. tostring(BotStatus.tension)) or "")) or ""),
 		((BotStatus.embark and BotStatus.embark ~= "") and (" | embark=" .. BotStatus.embark) or ""),
 		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "") and (" | target=" .. Config.TargetCountry) or ""),
-		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or "")
+		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or ""),
+		(BotStatus.userWars ~= "" and (" | yourWar=" .. BotStatus.userWars) or "")
 	)
 	local ok, existing = pcall(function() return Workspace:FindFirstChild("AutoGameDebug") end)
 	local sv = ok and existing or nil
@@ -1166,7 +1168,7 @@ local function managerCities(country)
 	local factoryManpower = getAttr(techs, "factoryManpowerPrice", 0) or 0
 	local defensePrice = getAttr(techs, "cityDefensesPrice", 0) or 0
 	local defensePriceMult = getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
-	local wish = getResearchWish(country, 25000)
+	local wish = getResearchWish(country, 250000)
 	local reserve = math.max(0, Config.ReserveMoney)
 
 	local bestCity, bestCost = nil, math.huge
@@ -1520,7 +1522,7 @@ local function managerOperations(country)
 	if stabilityDanger(country) then return end
 	local pp = getAttr(country, "politicalPower", 0) or 0
 	local money = getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 50000)
+	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local targets = {}
 	for _, name in ipairs(enemies) do
@@ -1723,6 +1725,9 @@ end
 local function hasActiveUserWar(country)
 	if Config.RespectManualDiplomacy == false or not country then return false end
 	local enemies = getDiplomacySets(country)
+	for name in pairs(enemies) do
+		if not lastCall.diplo.botDeclaredAt[name] then lastCall.diplo.userStartedWars[name] = true end
+	end
 	for name in pairs(lastCall.diplo.userStartedWars) do
 		if enemies[name] then return true end
 	end
@@ -1854,6 +1859,12 @@ local function managerDiplomacy(country)
 	for name in pairs(enemies) do
 		if not lastCall.diplo.botDeclaredAt[name] then lastCall.diplo.userStartedWars[name] = true end
 	end
+	local uw = {}
+	for name in pairs(enemies) do
+		if lastCall.diplo.userStartedWars[name] then uw[#uw + 1] = name end
+	end
+	table.sort(uw)
+	BotStatus.userWars = table.concat(uw, ",")
 	for name in pairs(lastCall.diplo.lastAllies) do
 		if not allies[name] then
 			local obj = countryByName[name]
@@ -2114,7 +2125,7 @@ local function managerArmyTargets(country)
 	local manpower = getAttr(country, "manpower", 0) or 0
 	local canAffordManpower = manpower >= 10000
 	local divisions = getAttr(country, "divisions", 0) or 0
-	local wish = getResearchWish(country, 25000)
+	local wish = getResearchWish(country, 250000)
 	local ratio = {
 		Infantry = Config.RatioInfantry / 100,
 		Tanks = Config.RatioTanks / 100,
@@ -2633,36 +2644,59 @@ local function managerArmyMovement(country)
 		if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 or not portNames[portName] then embarkGoal[model] = nil end
 	end
 	if atWar and #embarkPorts > 0 then
-		local bestPort = nil
-		for _, p in ipairs(embarkPorts) do
-			if p.freeCap > 0 and (not bestPort or p.freeCap > bestPort.freeCap) then bestPort = p end
-		end
-		if bestPort then
-			local assigned = 0
-			for _, u in ipairs(ownUnits) do
-				if embarkGoal[u.model] == bestPort.name then assigned += 1 end
+		local reserve = math.max(2, math.floor(#ownUnits * 0.3 + 0.5))
+		local available = math.max(0, #ownUnits - reserve)
+		local assignedByPort, totalAssigned = {}, 0
+		for _, u in ipairs(ownUnits) do
+			local pn = embarkGoal[u.model]
+			if pn then
+				assignedByPort[pn] = (assignedByPort[pn] or 0) + 1
+				totalAssigned += 1
 			end
-			local reserve = math.max(2, math.floor(#ownUnits * 0.3 + 0.5))
-			local want = math.min(bestPort.freeCap, math.max(0, #ownUnits - reserve), 8)
-			if assigned < want and clock - lastEmbarkAssign >= 1.0 then
-				lastEmbarkAssign = clock
-				local portPos = tileOf[bestPort.id].Position
-				local candidates = {}
-				for _, u in ipairs(ownUnits) do
-					if not embarkGoal[u.model] and not unitReserve[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
-						candidates[#candidates + 1] = u
+		end
+		table.sort(embarkPorts, function(a, b)
+			if a.freeCap ~= b.freeCap then return a.freeCap > b.freeCap end
+			return a.name < b.name
+		end)
+		if totalAssigned < available and clock - lastEmbarkAssign >= 1.0 then
+			lastEmbarkAssign = clock
+			for _, p in ipairs(embarkPorts) do
+				if p.freeCap > 0 and totalAssigned < available then
+					local assigned = assignedByPort[p.name] or 0
+					local want = math.min(p.freeCap - assigned, available - totalAssigned, math.max(0, 8 - assigned))
+					if want > 0 then
+						local portPos = tileOf[p.id].Position
+						local candidates = {}
+						for _, u in ipairs(ownUnits) do
+							if not embarkGoal[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
+								candidates[#candidates + 1] = u
+							end
+						end
+						table.sort(candidates, function(a, b)
+							local ar, br = unitReserve[a.model] == true, unitReserve[b.model] == true
+							if ar ~= br then return not ar end
+							return (a.tile.Position - portPos).Magnitude < (b.tile.Position - portPos).Magnitude
+						end)
+						local added = 0
+						for _, u in ipairs(candidates) do
+							if added >= want then break end
+							embarkGoal[u.model] = p.name
+							assigned += 1
+							totalAssigned += 1
+							added += 1
+						end
 					end
 				end
-				table.sort(candidates, function(a, b)
-					return (a.tile.Position - portPos).Magnitude < (b.tile.Position - portPos).Magnitude
-				end)
-				for _, u in ipairs(candidates) do
-					if assigned >= want then break end
-					embarkGoal[u.model] = bestPort.name
-					assigned += 1
-				end
 			end
-			if assigned > 0 then BotStatus.embark = tostring(assigned) .. "->" .. bestPort.name end
+		end
+		if totalAssigned > 0 then
+			local names = {}
+			for _, p in ipairs(embarkPorts) do
+				local c = 0
+				for _, u in ipairs(ownUnits) do if embarkGoal[u.model] == p.name then c += 1 end end
+				if c > 0 then names[#names + 1] = tostring(c) .. "->" .. p.name end
+			end
+			BotStatus.embark = table.concat(names, ",")
 		end
 	end
 
@@ -2867,8 +2901,37 @@ local function managerArmyMovement(country)
 		if #enemyList == 1 then
 			enemyFields[enemyList[1]] = { dist = dist, freeDist = freeDist }
 		end
-		if #enemyList > 0 then
-			local total = #ownUnits
+		local function fieldDist(name, tileId)
+			local f = enemyFields[name]
+			if f then
+				local d = f.freeDist[tileId]
+				if d == nil then d = f.dist[tileId] end
+				if d == nil then return 1e9 end
+				return d
+			end
+			local d = freeDist[tileId]
+			if d == nil then d = dist[tileId] end
+			if d == nil then return 1e9 end
+			return d
+		end
+		-- Only land-reachable enemies get attackers. Enemies across the sea
+		-- (no land border at all) cannot be attacked by marching divisions, so
+		-- they are fought by transports while the army guards every front.
+		local reachableEnemies = {}
+		for _, name in ipairs(enemyList) do
+			for _, u in ipairs(ownUnits) do
+				if fieldDist(name, u.id) < 1e8 then
+					reachableEnemies[#reachableEnemies + 1] = name
+					break
+				end
+			end
+		end
+		enemyList = reachableEnemies
+		powerSum = 0
+		for _, name in ipairs(enemyList) do powerSum += (enemyPower[name] or 1) end
+		local total = #ownUnits
+		BotStatus.warPlan = ""
+		if total > 0 then
 			-- Guards scale with neighbour strength: the stronger the neighbours,
 			-- the larger the reserve and the more guard posts on their borders.
 			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
@@ -2880,10 +2943,16 @@ local function managerArmyMovement(country)
 			end
 			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
 			local guardShare = math.clamp(0.2 + 0.35 * ratio, 0.2, 0.55)
+			local embarkedNow = 0
+			for _, u in ipairs(ownUnits) do
+				if embarkGoal[u.model] ~= nil then embarkedNow += 1 end
+			end
 			local reserveCount = 0
-			if total >= 6 then
+			if #enemyList == 0 then
+				reserveCount = math.max(0, total - embarkedNow)
+			elseif total >= 6 then
 				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
-				if reserveCount > total - 2 then reserveCount = math.max(0, total - 2) end
+				if reserveCount > total - embarkedNow - 2 then reserveCount = math.max(0, total - embarkedNow - 2) end
 			end
 			local _, postSet = pickGuardPosts(groups, reserveCount, true)
 			guardPostSet = next(postSet) ~= nil and postSet or nil
@@ -2891,14 +2960,16 @@ local function managerArmyMovement(country)
 			if reserveCount > 0 then
 				local cand = {}
 				for _, u in ipairs(ownUnits) do
-					local onPost = guardPostSet ~= nil and guardPostSet[u.id] == true
-					local wasReserve = unitReserve[u.model] == true
-					local d = freeDist[u.id] or dist[u.id] or 1e9
-					local prio = 1
-					if wasReserve and onPost then prio = 4
-					elseif wasReserve then prio = 3
-					elseif onPost and d > 0 then prio = 2 end
-					cand[#cand + 1] = { model = u.model, prio = prio, d = d }
+					if embarkGoal[u.model] == nil then
+						local onPost = guardPostSet ~= nil and guardPostSet[u.id] == true
+						local wasReserve = unitReserve[u.model] == true
+						local d = freeDist[u.id] or dist[u.id] or 1e9
+						local prio = 1
+						if wasReserve and onPost then prio = 4
+						elseif wasReserve then prio = 3
+						elseif onPost and d > 0 then prio = 2 end
+						cand[#cand + 1] = { model = u.model, prio = prio, d = d }
+					end
 				end
 				table.sort(cand, function(a, b)
 					if a.prio ~= b.prio then return a.prio > b.prio end
@@ -2909,7 +2980,7 @@ local function managerArmyMovement(country)
 			end
 			table.clear(unitReserve)
 			for m in pairs(reserveSet) do unitReserve[m] = true end
-			local frontTotal = math.max(0, total - reserveCount)
+			local frontTotal = math.max(0, total - reserveCount - embarkedNow)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
 			if frontTotal > 0 then
@@ -2936,42 +3007,30 @@ local function managerArmyMovement(country)
 			table.clear(unitWarTarget)
 			local counts = {}
 			for _, name in ipairs(enemyList) do counts[name] = 0 end
-			local function fieldDist(name, tileId)
-				local f = enemyFields[name]
-				if f then
-					local d = f.freeDist[tileId]
-					if d == nil then d = f.dist[tileId] end
-					if d == nil then return 1e9 end
-					return d
-				end
-				local d = freeDist[tileId]
-				if d == nil then d = dist[tileId] end
-				if d == nil then return 1e9 end
-				return d
-			end
 			local assign = {}
 			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] then
+				if not reserveSet[u.model] and embarkGoal[u.model] == nil then
 					local prev = prevAssign[u.model]
-					if prev and counts[prev] ~= nil and counts[prev] < quota[prev] then
+					if prev and counts[prev] ~= nil and counts[prev] < quota[prev] and fieldDist(prev, u.id) < 1e8 then
 						assign[u.model] = prev
 						counts[prev] += 1
 					end
 				end
 			end
 			for _, u in ipairs(ownUnits) do
-				if not assign[u.model] and not reserveSet[u.model] then
-					local bestName, bestD = nil, nil
+				if not assign[u.model] and not reserveSet[u.model] and embarkGoal[u.model] == nil then
+					local bestName, bestD = nil, 1e8
 					for _, name in ipairs(enemyList) do
 						if counts[name] < quota[name] then
 							local d = fieldDist(name, u.id)
-							if bestD == nil or d < bestD then bestD = d; bestName = name end
+							if d < bestD then bestD = d; bestName = name end
 						end
 					end
 					if not bestName then
+						bestD = 1e8
 						for _, name in ipairs(enemyList) do
 							local d = fieldDist(name, u.id)
-							if bestD == nil or d < bestD then bestD = d; bestName = name end
+							if d < bestD then bestD = d; bestName = name end
 						end
 					end
 					if bestName then
@@ -2980,9 +3039,27 @@ local function managerArmyMovement(country)
 					end
 				end
 			end
+			local unassigned = 0
+			for _, u in ipairs(ownUnits) do
+				if not reserveSet[u.model] and not assign[u.model] and embarkGoal[u.model] == nil then
+					reserveSet[u.model] = true
+					unassigned += 1
+				end
+			end
+			if unassigned > 0 then
+				local finalReserve = 0
+				for _ in pairs(reserveSet) do finalReserve += 1 end
+				local _, newPostSet = pickGuardPosts(groups, finalReserve, true)
+				guardPostSet = next(newPostSet) ~= nil and newPostSet or nil
+				table.clear(unitReserve)
+				for m in pairs(reserveSet) do unitReserve[m] = true end
+			end
 			for m, name in pairs(assign) do unitWarTarget[m] = name end
 			local plan = {}
-			for _, name in ipairs(enemyList) do plan[#plan + 1] = name .. ":" .. tostring(counts[name] or 0) end
+			for _, name in ipairs(enemyList) do
+				local c = counts[name] or 0
+				if c > 0 then plan[#plan + 1] = name .. ":" .. tostring(c) end
+			end
 			BotStatus.warPlan = table.concat(plan, ",")
 		end
 	else
@@ -3626,7 +3703,7 @@ local function managerNavy(country)
 	local techs = getChild(country, "Techs")
 	if not navy or not cities or not techs then return end
 	local money = getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 20000)
+	local wish = getResearchWish(country, 250000)
 	local ports = {}
 	for _, city in ipairs(cities:GetChildren()) do
 		if getAttr(city, "isPort") == true and city:FindFirstChild("Port") then ports[#ports + 1] = city end
@@ -3686,7 +3763,7 @@ local function managerNavy(country)
 					local ok, p = pcall(NavyCommon.GetShipPrice, tech, navy)
 					if ok and type(p) == "number" then price = p end
 				end
-				local reserve = math.max(4000, Config.ReserveMoney * 0.2) + getResearchWish(country, 4000)
+				local reserve = math.max(4000, Config.ReserveMoney * 0.2) + getResearchWish(country, 250000)
 				if money >= price + reserve then
 					if canCall("shipBuy", 3) then
 						for _, city in ipairs(ports) do
@@ -3736,7 +3813,18 @@ local function managerNavy(country)
 					end
 				end
 			end
-			if atWar and canCall("exitFleet_" .. city.Name, 10) then
+			local emptyDocked = 0
+			for _, ship in ipairs(docked:GetChildren()) do
+				if ship:IsA("ObjectValue") then
+					local capacity = getAttr(ship, "divisionCapacity", 0) or 0
+					if capacity > 0 then
+						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+						if type(loaded) ~= "table" then loaded = {} end
+						if #loaded == 0 then emptyDocked += 1 end
+					end
+				end
+			end
+			if atWar then
 				local ships = {}
 				local transports = 0
 				local warships = 0
@@ -3751,8 +3839,25 @@ local function managerNavy(country)
 					end
 				end
 				if #ships >= 1 and (transports >= 1 or warships >= 2) then
-					local ok = invoke(PortRemotes.TryExitPortWithFleet, city, ships)
-					if ok then markAction() end
+					local waitForLoad = false
+					if emptyDocked > 0 and transports >= 1 then
+						lastCall.exitWaitAt = lastCall.exitWaitAt or {}
+						local nowT = os.clock()
+						local started = lastCall.exitWaitAt[city.Name]
+						if not started then
+							lastCall.exitWaitAt[city.Name] = nowT
+							waitForLoad = true
+						elseif (nowT - started) < 45 then
+							waitForLoad = true
+						end
+					end
+					if not waitForLoad and canCall("exitFleet_" .. city.Name, 10) then
+						local ok = invoke(PortRemotes.TryExitPortWithFleet, city, ships)
+						if ok then
+							markAction()
+							if lastCall.exitWaitAt then lastCall.exitWaitAt[city.Name] = nil end
+						end
+					end
 				end
 			end
 		end
@@ -3795,7 +3900,7 @@ end
 local function fleetPower(fleet)
 	local ships = fleet and fleet:FindFirstChild("Ships")
 	if not ships then return 0, 0, 0 end
-	local power, warships, loaded = 0, 0, 0
+	local power, warships, loaded, transports = 0, 0, 0, 0
 	for _, ship in ipairs(ships:GetChildren()) do
 		if ship:IsA("ObjectValue") then
 			local atk = tonumber(getAttr(ship, "attack", 0)) or 0
@@ -3805,13 +3910,14 @@ local function fleetPower(fleet)
 			if role ~= "Transport" then warships += 1 end
 			local cap = getAttr(ship, "divisionCapacity", 0) or 0
 			if cap > 0 then
+				transports += 1
 				local ld = jdec(getAttr(ship, "loadedDivisions"), {})
 				if type(ld) == "table" and #ld > 0 then loaded += 1 end
 			end
 			power += atk * 6 + math.max(hp, maxHp * 0.5)
 		end
 	end
-	return power, warships, loaded
+	return power, warships, loaded, transports
 end
 
 local function managerFleets(country)
@@ -3824,6 +3930,17 @@ local function managerFleets(country)
 	local cache = getMapCache()
 	local fleets = getOwnFleets(country)
 	if #fleets == 0 then return end
+	local portTiles = {}
+	local cities = getChild(country, "Cities")
+	if cities then
+		for _, city in ipairs(cities:GetChildren()) do
+			if getAttr(city, "isPort") == true then
+				local tn = getAttr(city, "tileName")
+				local pt = tn and cache.map and cache.map:FindFirstChild(tostring(tn))
+				if pt then portTiles[#portTiles + 1] = pt end
+			end
+		end
+	end
 	local landingTargets = {}
 	local seaTargets = {}
 	local enemyFleets = {}
@@ -3851,7 +3968,7 @@ local function managerFleets(country)
 	end
 	local seaTargetList = {}
 	for seaTile in pairs(seaTargets) do seaTargetList[#seaTargetList + 1] = seaTile end
-	if #landingTargets == 0 and #enemyFleets == 0 then return end
+	if #landingTargets == 0 and #enemyFleets == 0 and #portTiles == 0 then return end
 	local cityPriority = {}
 	for name in pairs(enemySet) do
 		local obj = countryByName[name]
@@ -3896,7 +4013,7 @@ local function managerFleets(country)
 		local currentTargetAttr = getAttr(fleet, "targetTile")
 		local cooldown = (fleetState == "Moving") and 40 or 8
 		if not last or (clock - last.t) > cooldown then
-			local power, warships, loaded = fleetPower(fleet)
+			local power, warships, loaded, transports = fleetPower(fleet)
 			local targetTile = nil
 			local path = nil
 			if loaded > 0 then
@@ -3943,6 +4060,20 @@ local function managerFleets(country)
 						if p and #p >= 2 and #p < 100 then path = p; targetTile = best end
 					end
 				end
+			elseif loaded == 0 and warships == 0 and transports > 0 and #portTiles > 0 then
+				-- Empty transports return to the nearest own port to pick up fresh divisions.
+				local nearby = {}
+				for _, pt in ipairs(portTiles) do
+					nearby[#nearby + 1] = { tile = pt, d = (pt.Position - currentTile.Position).Magnitude }
+				end
+				table.sort(nearby, function(a, b) return a.d < b.d end)
+				local tries = 0
+				for _, e in ipairs(nearby) do
+					tries += 1
+					if tries > 8 then break end
+					local p = findNavalPath(currentTile, e.tile, allowed)
+					if p and #p >= 2 and #p < 120 then path = p; targetTile = e.tile; break end
+				end
 			elseif warships > 0 and #enemyFleets > 0 and Config.AutoHuntFleets ~= false then
 				-- Warships hunt enemy fleets: sail to the nearest enemy fleet we
 				-- can beat; the game starts the naval battle when fleets share a tile.
@@ -3983,7 +4114,7 @@ local function managerAirforce(country)
 	if not cities or not techs then return end
 	local airforce = getChild(country, "Airforce")
 	local money = getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 20000)
+	local wish = getResearchWish(country, 250000)
 	local baseCost = (airforce and getAttr(airforce, "airfieldBaseUpgradeCost", 15000)) or 15000
 	local perLevel = (airforce and getAttr(airforce, "airfieldUpgradeCostPerLvl", 1000)) or 1000
 	local maxLvl = (airforce and getAttr(airforce, "airfieldUpgradeLimit", getAttr(airforce, "airfieldMaxLvl", 4))) or 4
@@ -4341,7 +4472,7 @@ local function managerTileProjects(country)
 	if typeof(myColor) ~= "Color3" then return end
 	local myColorHex = myColor:ToHex()
 	local money = getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 30000)
+	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
@@ -4587,23 +4718,23 @@ local function setupEventHandlers()
 					local puppet = data.puppet == true
 					accept = (not puppet) and #takeTiles == 0 and #giveTiles == 0 and money >= 0 and manpower >= 0
 					if accept and Config.RespectManualDiplomacy ~= false then
-						local sender = nil
-						for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
-							local v = data[key]
-							if type(v) == "string" and v ~= "" then sender = v; break end
-						end
-						if not sender and treaty then
+						local me = getMyCountry()
+						if me and hasActiveUserWar(me) then
+							accept = false
+						else
+							local sender = nil
 							for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
-								local v = getAttr(treaty, key)
+								local v = data[key]
 								if type(v) == "string" and v ~= "" then sender = v; break end
 							end
-							if not sender and countryByName[treaty.Name] then sender = treaty.Name end
-						end
-						if sender then
-							if isUserStartedWar(sender) then accept = false end
-						else
-							local me = getMyCountry()
-							if me and hasActiveUserWar(me) then accept = false end
+							if not sender and treaty then
+								for _, key in ipairs({ "from", "fromCountry", "sender", "senderName", "country", "fromName" }) do
+									local v = getAttr(treaty, key)
+									if type(v) == "string" and v ~= "" then sender = v; break end
+								end
+								if not sender and countryByName[treaty.Name] then sender = treaty.Name end
+							end
+							if sender and isUserStartedWar(sender) then accept = false end
 						end
 					end
 				end
