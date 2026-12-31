@@ -4294,7 +4294,7 @@ local function buildGUI()
 	for i, tab in ipairs(tabs) do
 		local btn = Instance.new("TextButton")
 		btn.Name = tab.name
-		btn.Size = compact and UDim2.new(0, 84, 0, 32) or UDim2.new(1, 0, 0, 40)
+		btn.Size = compact and UDim2.new(0, 86, 0, 32) or UDim2.new(1, 0, 0, 40)
 		btn.BackgroundColor3 = Theme.cardHover
 		btn.BackgroundTransparency = 1
 		btn.AutoButtonColor = false
@@ -4325,8 +4325,8 @@ local function buildGUI()
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.BackgroundTransparency = 1
-		lbl.Position = compact and UDim2.new(0, 26, 0, 0) or UDim2.new(0, 38, 0, 0)
-		lbl.Size = compact and UDim2.new(1, -30, 1, 0) or UDim2.new(1, -46, 1, 0)
+		lbl.Position = compact and UDim2.new(0, 25, 0, 0) or UDim2.new(0, 38, 0, 0)
+		lbl.Size = compact and UDim2.new(1, -28, 1, 0) or UDim2.new(1, -46, 1, 0)
 		lbl.Visible = true
 		lbl.ZIndex = 10
 		lbl.Parent = btn
