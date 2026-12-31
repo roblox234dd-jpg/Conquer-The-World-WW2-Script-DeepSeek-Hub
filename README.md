@@ -7,26 +7,7 @@ Open-source auto-game bot for the Roblox game **Conquer The World** (WW2 / Moder
 ## Loadscript
 
 ```lua
-local urls = {
-    "https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
-    "https://cdn.jsdelivr.net/gh/roblox234dd-jpg/DeepSeekHub@latest/dist/loader.lua",
-    "https://raw.githack.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua",
-}
-local src
-for _, url in ipairs(urls) do
-    local ok, res = pcall(function() return game:HttpGet(url) end)
-    if not (ok and type(res) == "string" and #res > 500) then
-        ok, res = pcall(function()
-            local req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request) or (type(syn) == "table" and syn.request)
-            if not req then return nil end
-            local r = req({ Url = url, Method = "GET" })
-            if type(r) == "table" then return r.Body or r.body end
-        end)
-    end
-    if ok and type(res) == "string" and #res > 500 then src = res; break end
-end
-if not src then error("DeepSeek Hub: loader download failed - check internet or try another mirror") end
-loadstring(src)()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox234dd-jpg/DeepSeekHub/main/dist/loader.lua"))()
 ```
 
 ## Features
