@@ -1800,7 +1800,7 @@ local function getPreparationInfo(country)
 	end
 	local myDiv = getAttr(country, "divisions", 0) or 0
 	local theirDiv = getAttr(targetObj, "divisions", 0) or 0
-	local needDiv = math.max(6, math.floor(theirDiv * 1.15 + 0.5))
+	local needDiv = 0
 	local myPower = countryPower(country)
 	local theirPower = math.max(1, countryPower(targetObj))
 	local cache = getMapCache()
@@ -1838,14 +1838,30 @@ local function getPreparationInfo(country)
 			end
 			if ownHere > 0 then
 				capacity += 1
-				staged += ownHere
 			elseif not foreignHere then
 				capacity += 1
 			end
 		end
+		local nearFront = {}
+		for tile in pairs(frontier) do
+			nearFront[tile] = true
+			for _, n in ipairs(cache.adj[tile] or {}) do
+				if not isSea(n) and tileColorHex(n) == myHex then nearFront[n] = true end
+			end
+		end
+		for tile in pairs(nearFront) do
+			for _, child in ipairs(tile:GetChildren()) do
+				if child:IsA("Model") then
+					local mc = getAttr(child, "country")
+					local cc = getAttr(child, "color")
+					local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
+					if mc == country.Name or chex == myHex then staged += 1 end
+				end
+			end
+		end
 	end
 	local stagedNeed = math.max(1, math.min(math.ceil(total * 0.6), capacity > 0 and capacity or 1))
-	local armyReady = myDiv >= needDiv and myPower >= theirPower * 0.95
+	local armyReady = true
 	local stagedReady = total == 0 or capacity == 0 or staged >= stagedNeed
 	local airfieldCount, airReady = 0, false
 	local cities = getChild(country, "Cities")
@@ -1886,7 +1902,7 @@ local function getPreparationInfo(country)
 end
 
 local function prepNote(info)
-	return string.format("preparing vs %s (div %d/%d, staged %d/%d)", info.name, info.myDiv, info.needDiv, info.staged, info.stagedNeed)
+	return string.format("preparing vs %s (div %d, staged %d/%d)", info.name, info.myDiv, info.staged, info.stagedNeed)
 end
 
 local function managerDiplomacy(country)
@@ -1944,11 +1960,7 @@ local function managerDiplomacy(country)
 						ready = prep.ready
 						if not ready then BotStatus.note = prepNote(prep) end
 					elseif chosenName == name and chosenTarget then
-						local myDiv = getAttr(country, "divisions", 0) or 0
-						local theirDiv = getAttr(chosenTarget, "divisions", 0) or 0
-						local need = math.max(6, math.floor(theirDiv * 1.15 + 0.5))
-						ready = myDiv >= need
-						if not ready then BotStatus.note = "preparing vs " .. name .. " (" .. myDiv .. "/" .. need .. " div)" end
+						ready = true
 					end
 					if ready then
 						local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
