@@ -1,0 +1,5426 @@
+--[[
+  DeepSeek Hub V1 — AutoGame for Conquer The World (WW2 / Modern / any map)
+  Full autonomous bot + English "Aurora" UI with Lucide icons.
+  Presets: Classic / Aggressive / Money.
+  v4.0: war preparation — divisions line up on the target's border while the
+        war justification is being prepared (even spread, border forts, army
+        production boost); moving divisions are re-routed mid-move when an
+        enemy appears nearby or a better target shows up; brand-new English
+        interface with free Lucide icons (ISC License).
+  v4.1: congestion-free movement — the game only lets a division enter an empty
+        tile, so the route search now walks around friendly units, every order
+        reserves its destination (no two divisions pick the same tile) and a
+        division that is already waiting/blocked is re-routed like a moving one.
+  v4.2: budget control — daily profit is kept positive: the Consumer Goods
+        share is raised whenever taxes stop covering army/navy upkeep, and the
+        army goal is capped by the upkeep the economy can actually pay.
+  v4.3: divisions attack enemy-held tiles again (several attackers flank the
+        defender; a division at 20 health or less has retreated and waits to
+        heal); phone-ready window — collapse to a draggable mini bar, tap to
+        expand, touch dragging, layout follows screen rotation.
+  v4.4: war allocation — every enemy gets a share of the army proportional
+        to its strength (divisions, factories, territory); each enemy has
+        its own front field so divisions march to the front they were
+        assigned to, and the army goal scales with enemy pressure.
+  v4.4.1: smooth movement — colours, passability and free tiles are computed
+        once per tick, so the path search no longer calls pcall+ToHex per
+        neighbour per enemy (fixes the 2-second lag).
+  v4.5: stability guard — Crackdown / Counter-Intelligence are used as soon
+        as stability slides or tension builds, PP is reserved for them, no new
+        wars while unstable, State Propaganda / Martial Law keep order, and
+        puppet prompts only accept countries whose capital we hold (never
+        submit to a victor). Tiles are indexed by integers for fast pathing.
+  v4.6: naval invasions — a few divisions are sent to a port with free
+        transports, hold the port tile, get loaded (one ship per division),
+        the loaded fleet exits port and sails; MoveFleet with a sea path that
+        ends on an enemy coastal tile lands the troops there (second front).
+  v4.7: war target — the Diplomacy tab has an "Attack country" selector
+        (Auto or a chosen country). The bot justifies war on it, builds up
+        divisions until stronger than the target, stages on its border, and
+        declares war only when the justification is ready and the army is
+        big enough; random other wars are skipped while a target is set.
+  v4.8: research + naval combat — the budget controller saves money for the
+        cheapest eligible tech (and destroyers at war) by raising the profit
+        target; warship fleets hunt enemy fleets (nearest one we outgun) and
+        the battle starts when both fleets share a sea tile.
+  v4.9: reactive coast defence + more presets — loaded enemy fleets next
+        to our coast make the nearest divisions rush to the beach tile;
+        Normal and Naval presets in Auto; reaction toggles for coast
+        defence, fleet hunting and research savings.
+--]]
+
+-- ============================================================================
+-- Re-injection guard
+-- ============================================================================
+do
+	local okStop = pcall(function()
+		local gcFn = getgc
+		local getUv = getupvalues
+		local setUv = setupvalue
+		if type(gcFn) ~= "function" or type(getUv) ~= "function" or type(setUv) ~= "function" then return end
+		local gc = gcFn(true)
+		if type(gc) ~= "table" then return end
+		local stateTables = {}
+		for _, obj in ipairs(gc) do
+			if type(obj) == "table" then
+				local phase = rawget(obj, "phase")
+				local actions = rawget(obj, "actions")
+				if type(phase) == "string" and type(actions) == "number" and rawget(obj, "country") ~= nil then
+					stateTables[obj] = true
+				end
+			end
+		end
+		if next(stateTables) == nil then return end
+		local tickFns = {}
+		for _, obj in ipairs(gc) do
+			if type(obj) == "function" then
+				local okv, uvs = pcall(getUv, obj)
+				if okv and type(uvs) == "table" then
+					for _, v in pairs(uvs) do
+						if stateTables[v] then tickFns[obj] = true; break end
+					end
+				end
+			end
+		end
+		local noop = function() end
+		for _, obj in ipairs(gc) do
+			if type(obj) == "function" and not tickFns[obj] then
+				local okv, uvs = pcall(getUv, obj)
+				if okv and type(uvs) == "table" then
+					for i, v in pairs(uvs) do
+						if tickFns[v] then pcall(setUv, obj, i, noop) end
+					end
+				end
+			end
+		end
+		for f in pairs(tickFns) do
+			local okv, uvs = pcall(getUv, f)
+			if okv and type(uvs) == "table" then
+				for i, v in pairs(uvs) do
+					if type(v) == "table" then
+						local first = rawget(v, 1)
+						if type(first) == "table" and rawget(first, "name") ~= nil and rawget(first, "fn") ~= nil and rawget(first, "interval") ~= nil then
+							pcall(setUv, f, i, {})
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+
+-- ============================================================================
+-- Services & player
+-- ============================================================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+assert(LocalPlayer, "DeepSeek Hub must run on a Roblox client")
+
+local GENV = nil
+pcall(function()
+	GENV = (type(getgenv) == "function" and getgenv()) or _G
+end)
+if type(GENV) ~= "table" then GENV = {} end
+local MY_GEN = (tonumber(GENV.AutoGameGen) or 0) + 1
+GENV.AutoGameGen = MY_GEN
+local function isCurrentGeneration()
+	return GENV.AutoGameGen == MY_GEN
+end
+
+-- ============================================================================
+-- Remotes
+-- ============================================================================
+local RS = ReplicatedStorage
+local Common = RS:WaitForChild("Common", 20)
+local Countries = RS:WaitForChild("Countries", 20)
+local PlayerRemotes = RS:WaitForChild("Player", 20)
+local ArmyRemotes = RS:WaitForChild("Army", 20)
+local GovernmentRemotes = RS:WaitForChild("Government", 20)
+local ResearchRemotes = RS:WaitForChild("Research", 20)
+local DiplomacyRemotes = RS:WaitForChild("Diplomacy", 20)
+local CitiesRemotes = RS:WaitForChild("Cities", 20)
+local PortRemotes = CitiesRemotes:WaitForChild("Port", 20)
+local EconomyRemotes = RS:WaitForChild("Economy", 20)
+local FleetRemotes = RS:WaitForChild("Fleet", 20)
+local PlanesRemotes = RS:WaitForChild("Planes", 20)
+local TileProjectRemotes = RS:WaitForChild("TileProjects", 20)
+local StrikeRemotes = RS:WaitForChild("Strikes", 20)
+local ProductionRemotes = RS:WaitForChild("Production", 20)
+local ServersRemotes = RS:WaitForChild("Servers", 20)
+local DailyRewardRemotes = RS:WaitForChild("DailyReward", 20)
+
+local function safeRequire(parent, name)
+	if not parent then return nil end
+	local module = parent:FindFirstChild(name)
+	if not module or not module:IsA("ModuleScript") then return nil end
+	local ok, result = pcall(require, module)
+	if ok then return result end
+	return nil
+end
+
+local ResearchCommon = safeRequire(Common, "ResearchCommon")
+local NavyCommon = safeRequire(Common, "NavyCommon")
+local ArmyCommon = safeRequire(Common, "ArmyCommon")
+local DiplomacyCommon = safeRequire(Common, "DiplomacyCommon")
+local StabilityCommon = safeRequire(Common, "StabilityCommon")
+local CivilWarCommon = safeRequire(Common, "CivilWarCommon")
+local PoliciesCommon = safeRequire(Common, "PoliciesCommon")
+local StrikesCommon = safeRequire(Common, "StrikesCommon")
+local CountryProductionCommon = safeRequire(Common, "CountryProductionCommon")
+
+-- ============================================================================
+-- Helpers
+-- ============================================================================
+local function jdec(value, fallback)
+	if type(value) ~= "string" or value == "" then return fallback end
+	local ok, result = pcall(HttpService.JSONDecode, HttpService, value)
+	if ok and result ~= nil then return result end
+	return fallback
+end
+
+local function getAttr(instance, name, default)
+	if not instance then return default end
+	local ok, value = pcall(function() return instance:GetAttribute(name) end)
+	if ok and value ~= nil then return value end
+	return default
+end
+
+local function getChild(parent, name)
+	if not parent then return nil end
+	return parent:FindFirstChild(name)
+end
+
+local function fire(remote, ...)
+	if not remote then return false end
+	local ok = pcall(remote.FireServer, remote, ...)
+	return ok
+end
+
+local function invoke(remote, ...)
+	if not remote then return false, nil end
+	local ok, a, b, c = pcall(remote.InvokeServer, remote, ...)
+	if ok then return a, b, c end
+	return false, tostring(a)
+end
+
+local function now()
+	return Workspace:GetServerTimeNow()
+end
+
+local lastCall = {}
+local function canCall(key, interval)
+	local t = os.clock()
+	local prev = lastCall[key]
+	if prev and (t - prev) < interval then return false end
+	lastCall[key] = t
+	return true
+end
+
+-- ============================================================================
+-- Config + Presets
+-- ============================================================================
+local Config = {
+	Preset = "Classic",
+	PresetValues = {},
+	AutoCountry = true,
+	AutoProduction = true,
+	AutoResearch = true,
+	AutoGovernment = true,
+	AutoPolicies = true,
+	AutoStability = true,
+	AutoDiplomacy = true,
+	AutoArmy = true,
+	AutoArmyGroups = true,
+	AutoCities = true,
+	AutoOperations = true,
+	AutoGenerals = true,
+	AutoNavy = true,
+	AutoFleets = true,
+	AutoAirforce = true,
+	AutoTileProjects = true,
+	AutoStrikes = true,
+	AutoMissiles = true,
+	AutoDaily = true,
+	AutoAlliance = true,
+	AutoDefendCoast = true,
+	AutoHuntFleets = true,
+	AutoSaveResearch = true,
+	UseCustomProduction = false,
+	Aggression = 50,
+	ReserveMoney = 25000,
+	MoneyMargin = 400,
+	ArmyBudgetShare = 50,
+	ResearchShare = 50,
+	FactoryShare = 50,
+	NavyShare = 50,
+	AirShare = 50,
+	WarTargetThreshold = 50,
+	TargetCountry = "",
+	ProdInfantry = 30,
+	ProdTank = 24,
+	ProdAntiTank = 15,
+	ProdFuel = 5,
+	ProdConsumer = 26,
+	RatioInfantry = 50,
+	RatioTanks = 30,
+	RatioAntiTank = 20,
+}
+
+local CONFIG_DEFAULTS = {}
+for k, v in pairs(Config) do CONFIG_DEFAULTS[k] = v end
+
+local PRESETS = {
+	Classic = {
+		Aggression = 50, ReserveMoney = 25000, MoneyMargin = 400, ArmyBudgetShare = 50, ResearchShare = 50,
+		FactoryShare = 50, NavyShare = 50, AirShare = 50, WarTargetThreshold = 50,
+		ProdInfantry = 30, ProdTank = 24, ProdAntiTank = 15, ProdFuel = 5, ProdConsumer = 26,
+		RatioInfantry = 50, RatioTanks = 30, RatioAntiTank = 20,
+		AutoAlliance = true, AutoOperations = true, UseCustomProduction = false,
+	},
+	Aggressive = {
+		Aggression = 85, ReserveMoney = 12000, MoneyMargin = 300, ArmyBudgetShare = 80, ResearchShare = 35,
+		FactoryShare = 60, NavyShare = 60, AirShare = 70, WarTargetThreshold = 85,
+		ProdInfantry = 34, ProdTank = 30, ProdAntiTank = 16, ProdFuel = 7, ProdConsumer = 13,
+		RatioInfantry = 45, RatioTanks = 40, RatioAntiTank = 15,
+		AutoAlliance = false, AutoOperations = true, UseCustomProduction = true,
+	},
+	Money = {
+		Aggression = 20, ReserveMoney = 120000, MoneyMargin = 1000, ArmyBudgetShare = 25, ResearchShare = 60,
+		FactoryShare = 85, NavyShare = 20, AirShare = 20, WarTargetThreshold = 25,
+		ProdInfantry = 20, ProdTank = 14, ProdAntiTank = 8, ProdFuel = 3, ProdConsumer = 55,
+		RatioInfantry = 60, RatioTanks = 20, RatioAntiTank = 20,
+		AutoAlliance = true, AutoOperations = false, UseCustomProduction = true,
+	},
+	Normal = {
+		Aggression = 55, ReserveMoney = 20000, MoneyMargin = 500, ArmyBudgetShare = 60, ResearchShare = 55,
+		FactoryShare = 60, NavyShare = 60, AirShare = 50, WarTargetThreshold = 55,
+		ProdInfantry = 30, ProdTank = 26, ProdAntiTank = 15, ProdFuel = 5, ProdConsumer = 24,
+		RatioInfantry = 50, RatioTanks = 30, RatioAntiTank = 20,
+		AutoAlliance = true, AutoOperations = true, UseCustomProduction = false,
+	},
+	Naval = {
+		Aggression = 65, ReserveMoney = 18000, MoneyMargin = 450, ArmyBudgetShare = 50, ResearchShare = 55,
+		FactoryShare = 55, NavyShare = 95, AirShare = 40, WarTargetThreshold = 65,
+		ProdInfantry = 28, ProdTank = 24, ProdAntiTank = 14, ProdFuel = 6, ProdConsumer = 28,
+		RatioInfantry = 52, RatioTanks = 28, RatioAntiTank = 20,
+		AutoAlliance = true, AutoOperations = true, UseCustomProduction = false,
+	},
+}
+
+local function getPresetValues(name)
+	local base = PRESETS[name] or PRESETS.Classic
+	local result = {}
+	for k, v in pairs(base) do result[k] = v end
+	local custom = type(Config.PresetValues) == "table" and Config.PresetValues[name] or nil
+	if type(custom) == "table" then
+		for k, v in pairs(custom) do
+			if Config[k] ~= nil and k ~= "Preset" and k ~= "PresetValues" then result[k] = v end
+		end
+	end
+	return result
+end
+
+local function syncPresetOverrides()
+	local name = Config.Preset
+	local base = type(name) == "string" and PRESETS[name] or nil
+	if not base then return end
+	if type(Config.PresetValues) ~= "table" then Config.PresetValues = {} end
+	local custom = nil
+	for k, defaultVal in pairs(CONFIG_DEFAULTS) do
+		if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" then
+			local expected = base[k]
+			if expected == nil then expected = defaultVal end
+			local cur = Config[k]
+			if cur ~= nil and cur ~= expected then
+				if not custom then custom = {} end
+				custom[k] = cur
+			end
+		end
+	end
+	Config.PresetValues[name] = custom
+end
+
+local CONFIG_FILE = "DeepSeekHubConfig.json"
+local controlRegistry = {}
+local presetCardRefreshers = {}
+
+local function saveConfig()
+	syncPresetOverrides()
+	local ok, data = pcall(function() return HttpService:JSONEncode(Config) end)
+	if not ok then return false end
+	if type(writefile) == "function" then
+		pcall(writefile, CONFIG_FILE, data)
+		for _, fn in pairs(presetCardRefreshers) do pcall(fn) end
+		return true
+	end
+	return false
+end
+
+local function loadConfig()
+	if type(readfile) ~= "function" or type(isfile) ~= "function" then return false end
+	if not isfile(CONFIG_FILE) then return false end
+	local ok, data = pcall(readfile, CONFIG_FILE)
+	if not ok or type(data) ~= "string" then return false end
+	local ok2, tbl = pcall(function() return HttpService:JSONDecode(data) end)
+	if ok2 and type(tbl) == "table" then
+		for k, v in pairs(tbl) do
+			if Config[k] ~= nil then Config[k] = v end
+		end
+		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		return true
+	end
+	return false
+end
+
+-- ============================================================================
+-- BotStatus
+-- ============================================================================
+local statusLabel = nil
+local guiRefs = {}
+local BotStatus = {
+	phase = "starting",
+	country = "-",
+	lastError = "",
+	note = "",
+	reaction = "",
+	staging = "",
+	warPlan = "",
+	actions = 0,
+	startedAt = os.time(),
+}
+
+local function fmtShort(n)
+	if type(n) ~= "number" then return "—" end
+	n = math.floor(n)
+	if n >= 1e9 then return string.format("%.2fB", n / 1e9) end
+	if n >= 1e6 then return string.format("%.2fM", n / 1e6) end
+	if n >= 1e4 then return string.format("%.1fK", n / 1e3) end
+	if n >= 1000 then return string.format("%.2fK", n / 1e3) end
+	return tostring(n)
+end
+
+local function phaseText(phase)
+	if phase == "running" then return "Running" end
+	if phase == "starting" then return "Starting…" end
+	if phase == "waiting for country" then return "Waiting for country" end
+	if phase == "hopping server" then return "Server hopping" end
+	if type(phase) == "string" and phase:sub(1, 9) == "selecting" then
+		return "Selecting " .. phase:sub(11)
+	end
+	return tostring(phase or "—")
+end
+
+local function publishStatus()
+	local text = string.format(
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s",
+		BotStatus.phase, BotStatus.country,
+		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
+		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
+		BotStatus.actions,
+		(BotStatus.staging ~= "" and (" | staging=" .. BotStatus.staging) or ""),
+		(BotStatus.warPlan ~= "" and (" | war=" .. BotStatus.warPlan) or ""),
+		(BotStatus.note ~= "" and (" | " .. BotStatus.note) or ""),
+		(BotStatus.lastError ~= "" and (" | err: " .. BotStatus.lastError) or ""),
+		((BotStatus.stability and (BotStatus.stability < 55 or (BotStatus.tension or 0) > 0)) and (" | stab=" .. tostring(BotStatus.stability) .. ((BotStatus.tension or 0) > 0 and ("/tension=" .. tostring(BotStatus.tension)) or "")) or ""),
+		((BotStatus.embark and BotStatus.embark ~= "") and (" | embark=" .. BotStatus.embark) or ""),
+		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "") and (" | target=" .. Config.TargetCountry) or ""),
+		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or "")
+	)
+	local ok, existing = pcall(function() return Workspace:FindFirstChild("AutoGameDebug") end)
+	local sv = ok and existing or nil
+	if not sv then
+		sv = Instance.new("StringValue")
+		sv.Name = "AutoGameDebug"
+		pcall(function() sv.Parent = Workspace end)
+	end
+	pcall(function() sv.Value = text end)
+
+	if statusLabel and statusLabel.Parent then
+		local short = string.format("%s  ·  %d actions", BotStatus.country or "—", BotStatus.actions)
+		if BotStatus.staging ~= "" then short = short .. "  ·  Staging: " .. BotStatus.staging end
+		if BotStatus.note ~= "" then short = short .. "  ·  " .. BotStatus.note end
+		if BotStatus.lastError ~= "" then short = short .. "  ·  " .. BotStatus.lastError end
+		pcall(function() statusLabel.Text = short end)
+	end
+	if guiRefs.phase and guiRefs.phase.Parent then guiRefs.phase.Text = phaseText(BotStatus.phase) end
+	if guiRefs.country and guiRefs.country.Parent then guiRefs.country.Text = tostring(BotStatus.country or "—") end
+	if guiRefs.money and guiRefs.money.Parent then guiRefs.money.Text = "$" .. fmtShort(BotStatus.money) end
+	if guiRefs.pp and guiRefs.pp.Parent then guiRefs.pp.Text = fmtShort(BotStatus.pp) end
+	if guiRefs.divisions and guiRefs.divisions.Parent then guiRefs.divisions.Text = fmtShort(BotStatus.divisions) end
+	if guiRefs.manpower and guiRefs.manpower.Parent then guiRefs.manpower.Text = fmtShort(BotStatus.manpower) end
+	if guiRefs.pillStatus and guiRefs.pillStatus.Parent then
+		guiRefs.pillStatus.Text = string.format("%s · %s", phaseText(BotStatus.phase), tostring(BotStatus.country or "—"))
+	end
+	if guiRefs.pillDot and guiRefs.pillDot.Parent then
+		guiRefs.pillDot.BackgroundColor3 = BotStatus.phase == "running" and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(109, 139, 255)
+	end
+end
+
+local function logError(where, err)
+	BotStatus.lastError = string.format("%s: %s", where, tostring(err):sub(1, 160))
+end
+
+local function markAction()
+	BotStatus.actions += 1
+end
+
+local PerfTimes = {}
+local function safeCall(name, fn, ...)
+	local t0 = os.clock()
+	local ok, err = pcall(fn, ...)
+	PerfTimes[name] = os.clock() - t0
+	if not ok then logError(name, err) end
+end
+
+local function publishPerf(total)
+	local parts = {}
+	for name, dt in pairs(PerfTimes) do
+		if dt >= 0.003 then parts[#parts + 1] = { name = name, dt = dt } end
+	end
+	table.sort(parts, function(a, b) return a.dt > b.dt end)
+	local out = { string.format("total=%.0fms", total * 1000) }
+	for i = 1, math.min(#parts, 8) do
+		out[#out + 1] = string.format("%s=%.0fms", parts[i].name, parts[i].dt * 1000)
+	end
+	local sv = Workspace:FindFirstChild("AutoGamePerf")
+	if not sv then
+		sv = Instance.new("StringValue")
+		sv.Name = "AutoGamePerf"
+		pcall(function() sv.Parent = Workspace end)
+	end
+	pcall(function() sv.Value = table.concat(out, " ") end)
+	table.clear(PerfTimes)
+end
+
+-- ============================================================================
+-- World caches
+-- ============================================================================
+local colorToCountry = {}
+local countryByName = {}
+
+local function refreshCountryMaps()
+	table.clear(colorToCountry)
+	table.clear(countryByName)
+	for _, c in ipairs(Countries:GetChildren()) do
+		if c:IsA("ObjectValue") then
+			countryByName[c.Name] = c
+			local color = getAttr(c, "color")
+			if typeof(color) == "Color3" then
+				colorToCountry[color:ToHex()] = c.Name
+			end
+		end
+	end
+end
+
+local tileHexMemo = setmetatable({}, { __mode = "k" })
+local function tileColorHex(tile)
+	if not tile then return "" end
+	local memo = tileHexMemo[tile]
+	local color
+	if memo then
+		color = tile.Color
+		if memo.color == color then return memo.hex end
+	else
+		local ok, c = pcall(function() return tile.Color end)
+		if not ok then return "" end
+		color = c
+	end
+	if typeof(color) == "Color3" then
+		local hex = color:ToHex()
+		tileHexMemo[tile] = { color = color, hex = hex }
+		return hex
+	end
+	return ""
+end
+
+local function tileCountryName(tile)
+	return colorToCountry[tileColorHex(tile)]
+end
+
+local MapCache = { map = nil, tiles = {}, adj = {}, version = nil }
+
+local function rebuildMapCache()
+	local map = Workspace:FindFirstChild("Map")
+	if not map or not map:IsA("Model") then MapCache.map = nil; return end
+	local tiles = {}
+	local adj = {}
+	local byName = {}
+	local sea = {}
+	local land = {}
+	for _, t in ipairs(map:GetChildren()) do
+		if t:IsA("BasePart") then
+			tiles[#tiles + 1] = t; byName[t.Name] = t
+			if string.match(t.Name, "^Sea") then sea[t] = true else land[#land + 1] = t end
+		end
+	end
+	for _, t in ipairs(tiles) do
+		local neighbours = {}
+		local raw = getAttr(t, "TileNeighbours")
+		if type(raw) == "string" then
+			for name in string.gmatch(raw, "([^,]+)") do
+				local other = byName[name] or byName[string.match(name, "^%s*(.-)%s*$")]
+				if other then neighbours[#neighbours + 1] = other end
+			end
+		end
+		adj[t] = neighbours
+	end
+	local idx = {}
+	local tileOfIdx = {}
+	local nameToIdx = {}
+	for i, t in ipairs(tiles) do
+		idx[t] = i
+		tileOfIdx[i] = t
+		nameToIdx[t.Name] = i
+	end
+	local adjIdx = {}
+	for i, t in ipairs(tiles) do
+		local list = {}
+		for _, n in ipairs(adj[t]) do
+			local ni = idx[n]
+			if ni then list[#list + 1] = ni end
+		end
+		adjIdx[i] = list
+	end
+	local landIdx = {}
+	for i, t in ipairs(tiles) do
+		if not sea[t] then landIdx[#landIdx + 1] = i end
+	end
+	MapCache.idx = idx; MapCache.tileOfIdx = tileOfIdx; MapCache.nameToIdx = nameToIdx; MapCache.adjIdx = adjIdx; MapCache.landIdx = landIdx
+	MapCache.map = map; MapCache.tiles = tiles; MapCache.adj = adj; MapCache.byName = byName; MapCache.sea = sea; MapCache.land = land
+	MapCache.version = getAttr(Workspace, "landLinksVersion")
+end
+
+local function getMapCache()
+	local map = Workspace:FindFirstChild("Map")
+	if MapCache.map ~= map or getAttr(Workspace, "landLinksVersion") ~= MapCache.version then
+		rebuildMapCache()
+	end
+	return MapCache
+end
+
+local function tileHasModel(tile)
+	return tile and tile:FindFirstChildWhichIsA("Model") ~= nil
+end
+
+local function getTroopModel(tile)
+	return tile and tile:FindFirstChildWhichIsA("Model")
+end
+
+-- FIXED: find a specific country's troop model on a tile (skips decor models)
+local function findTroopModelByColor(tile, colorHex)
+	if not tile then return nil end
+	for _, ch in ipairs(tile:GetChildren()) do
+		if ch:IsA("Model") then
+			local c = getAttr(ch, "color")
+			if typeof(c) == "Color3" and c:ToHex() == colorHex then return ch end
+		end
+	end
+	return nil
+end
+
+local function isSea(tile)
+	return tile and string.match(tile.Name, "^Sea") ~= nil
+end
+
+-- ============================================================================
+-- Country selection
+-- ============================================================================
+local lastServerHop = -1000
+local lastCountryAttempt = -100
+local selectionCandidate = nil
+
+local function getAvailableCountries()
+	local list = {}
+	for _, c in ipairs(Countries:GetChildren()) do
+		if c:IsA("ObjectValue") and c.Value == nil and getAttr(c, "isDead") ~= true then
+			local score = (getAttr(c, "tileCount", 0) or 0)
+				+ (getAttr(c, "factories", 0) or 0) * 3
+				+ (getAttr(c, "divisions", 0) or 0) * 5
+				+ math.floor(math.max(0, (getAttr(c, "money", 0) or 0) - 30000) / 5000)
+			list[#list + 1] = { obj = c, name = c.Name, score = score }
+		end
+	end
+	table.sort(list, function(a, b) return a.score > b.score end)
+	return list
+end
+
+local function trySelectCountry()
+	if os.clock() - lastCountryAttempt < 2 then return end
+	lastCountryAttempt = os.clock()
+	local avail = getAvailableCountries()
+	if #avail == 0 then
+		if os.clock() - lastServerHop > 20 then
+			lastServerHop = os.clock()
+			local ok, servers = pcall(function() return ServersRemotes.GetServers:InvokeServer("All", "All") end)
+			if ok and type(servers) == "table" then
+				local best, bestScore = nil, -1
+				for _, s in ipairs(servers) do
+					local availCount = tonumber(s.availableCountries) or 0
+					local players = tonumber(s.players) or 0
+					if availCount >= 5 and players < 14 and s.serverId then
+						local score = availCount * 2 - players
+						if score > bestScore then best, bestScore = s, score end
+					end
+				end
+				if best then
+					BotStatus.phase = "hopping server"
+					publishStatus()
+					pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, best.serverId, LocalPlayer) end)
+				end
+			end
+		end
+		return
+	end
+	if selectionCandidate and selectionCandidate.Parent == Countries and selectionCandidate.Value == nil and getAttr(selectionCandidate, "isDead") ~= true then
+	else
+		selectionCandidate = avail[1].obj
+	end
+	if not selectionCandidate then return end
+	BotStatus.phase = "selecting " .. selectionCandidate.Name
+	publishStatus()
+	fire(PlayerRemotes.CountrySelected, selectionCandidate.Name)
+	markAction()
+	selectionCandidate = nil
+end
+
+local function getMyCountry()
+	local holder = LocalPlayer:FindFirstChild("Country")
+	local country = holder and holder.Value
+	if country and country:IsA("ObjectValue") and country.Parent == Countries and getAttr(country, "isDead") ~= true then
+		return country
+	end
+	return nil
+end
+
+-- ============================================================================
+-- Pathfinding
+-- ============================================================================
+local function getAllowedColors(country)
+	local allowed = {}
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) == "Color3" then allowed[myColor:ToHex()] = true end
+	local diplomacy = getChild(country, "Diplomacy")
+	if diplomacy then
+		for _, folderName in ipairs({ "Enemies", "Allies", "Puppets" }) do
+			local folder = getChild(diplomacy, folderName)
+			if folder then
+				for _, v in ipairs(folder:GetChildren()) do
+					if v:IsA("ObjectValue") and v.Value then
+						local c = getAttr(v.Value, "color")
+						if typeof(c) == "Color3" then allowed[c:ToHex()] = true end
+					end
+				end
+			end
+		end
+	end
+	for _, t in ipairs(getMapCache().tiles) do
+		local hex = tileColorHex(t)
+		if hex ~= "" and colorToCountry[hex] == nil then allowed[hex] = true end
+	end
+	return allowed
+end
+
+local function findNavalPath(fromTile, toTile, allowed)
+	if not fromTile or not toTile or fromTile == toTile then return nil end
+	local cache = getMapCache()
+	if not cache.adj[fromTile] or not cache.adj[toTile] then return nil end
+	if not isSea(fromTile) then return nil end
+	local prev = { [fromTile] = false }
+	local queue = { fromTile }
+	local head = 1
+	while head <= #queue do
+		local current = queue[head]; head += 1
+		if current == toTile then
+			local path = {}
+			local node = toTile
+			while node do table.insert(path, 1, node); node = prev[node] end
+			return path
+		end
+		for _, n in ipairs(cache.adj[current] or {}) do
+			if prev[n] == nil then
+				local isTarget = (n == toTile)
+				local passable
+				if isTarget then passable = isSea(n) or allowed[tileColorHex(n)] == true
+				else passable = isSea(n) end
+				if passable then prev[n] = current; queue[#queue + 1] = n end
+			end
+		end
+	end
+	return nil
+end
+
+-- ============================================================================
+-- Diplomacy helpers
+-- ============================================================================
+local function getDiplomacySets(country)
+	local enemies, allies, puppets, truces, justifications = {}, {}, {}, {}, {}
+	local diplomacy = getChild(country, "Diplomacy")
+	if not diplomacy then return enemies, allies, puppets, truces, justifications end
+	local function collect(folderName, target)
+		local folder = getChild(diplomacy, folderName)
+		if not folder then return end
+		for _, v in ipairs(folder:GetChildren()) do
+			if v:IsA("ObjectValue") then target[v.Name] = v end
+		end
+	end
+	collect("Enemies", enemies); collect("Allies", allies); collect("Puppets", puppets)
+	collect("Truces", truces); collect("Justifications", justifications)
+	return enemies, allies, puppets, truces, justifications
+end
+
+local function countKeys(t)
+	local n = 0
+	for _ in pairs(t) do n += 1 end
+	return n
+end
+
+local function enemyNames(country)
+	local enemies = getDiplomacySets(country)
+	local list = {}
+	for name, obj in pairs(enemies) do
+		if obj.Value == nil or getAttr(obj.Value, "isDead") ~= true then list[#list + 1] = name end
+	end
+	table.sort(list)
+	return list
+end
+
+local function isFriendlyName(country, name)
+	if name == country.Name then return true end
+	local _, allies, puppets = getDiplomacySets(country)
+	if allies[name] or puppets[name] then return true end
+	local other = countryByName[name]
+	if other and getAttr(other, "puppetOf") == country.Name then return true end
+	local suzerain = getAttr(country, "puppetOf")
+	if suzerain and (name == suzerain) then return true end
+	return false
+end
+
+local function getBorderCountries(country)
+	local result = {}
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) ~= "Color3" then return result end
+	local myHex = myColor:ToHex()
+	local cache = getMapCache()
+	for _, tile in ipairs(cache.tiles) do
+		if not isSea(tile) and tileColorHex(tile) == myHex then
+			for _, n in ipairs(cache.adj[tile] or {}) do
+				if not isSea(n) then
+					local other = tileCountryName(n)
+					if other and other ~= country.Name then result[other] = true end
+				end
+			end
+		end
+	end
+	return result
+end
+
+local function countryPower(obj)
+	if not obj then return 0 end
+	return (getAttr(obj, "divisions", 0) or 0) * 4
+		+ (getAttr(obj, "factories", 0) or 0)
+		+ (getAttr(obj, "tileCount", 0) or 0) / 10
+end
+
+-- ============================================================================
+-- Managers (economy, research, government, diplomacy, army, navy, air)
+-- ============================================================================
+local PLANE_NAMES = { "CAS I", "CAS II", "Fighter I", "Fighter II", "Bomber I", "Bomber II" }
+local MISSILE_NAMES = { "Short-Range Missiles", "Intermediate-Range Missile", "Intercontinental Missile" }
+
+local function hasAnyAirfield(country)
+	local cities = getChild(country, "Cities")
+	if not cities then return false end
+	for _, city in ipairs(cities:GetChildren()) do
+		if city:FindFirstChild("Airfield") then return true end
+	end
+	return false
+end
+
+local function computeProductionWeights(country)
+	local items = getChild(country, "ProductionItems")
+	if not items then return {} end
+	local weights = {}
+	local function addWeight(name, weight)
+		local item = items:FindFirstChild(name)
+		if item and weight > 0 then weights[item] = (weights[item] or 0) + weight end
+	end
+	local function stockOf(name)
+		local item = items:FindFirstChild(name)
+		if not item then return 0 end
+		return getAttr(item, "stock", 0) or 0
+	end
+	local function fillFactor(item, baseWeight)
+		local maxStock = getAttr(item, "maxStock", math.huge)
+		local stock = getAttr(item, "stock", 0) or 0
+		if type(maxStock) == "number" and maxStock < 1e12 then
+			if stock >= maxStock - 1e-4 then return 0 end
+			return baseWeight * math.clamp(1 - stock / maxStock, 0.15, 1)
+		end
+		return baseWeight
+	end
+	for _, name in ipairs({ "Infantry Equipment", "Anti-Tank", "Tank Parts", "Fuel" }) do
+		local item = items:FindFirstChild(name)
+		if item then
+			local base = ({ ["Infantry Equipment"] = 0.30, ["Anti-Tank"] = 0.15, ["Tank Parts"] = 0.24, Fuel = 0.05 })[name]
+			addWeight(name, fillFactor(item, base))
+		end
+	end
+	if items:FindFirstChild("Uranium Ore") and stockOf("Uranium Ore") < 70 then addWeight("Uranium Ore", 0.05) end
+	if items:FindFirstChild("U-235") and stockOf("U-235") < 120 then addWeight("U-235", 0.05) end
+	if items:FindFirstChild("Nuke") and stockOf("Nuke") < 6 then addWeight("Nuke", 0.035) end
+	if items:FindFirstChild("Hydrogen Bomb") and stockOf("Hydrogen Bomb") < 2 and stockOf("U-235") >= 150 then addWeight("Hydrogen Bomb", 0.012) end
+	if items:FindFirstChild("Drones") and stockOf("Drones") < 15 then addWeight("Drones", 0.05) end
+	for _, name in ipairs(MISSILE_NAMES) do
+		if items:FindFirstChild(name) and stockOf(name) < 5 then addWeight(name, 0.018) end
+	end
+	if hasAnyAirfield(country) then
+		for _, name in ipairs(PLANE_NAMES) do
+			if items:FindFirstChild(name) then addWeight(name, 0.025) end
+		end
+	end
+	local total = 0
+	for _, w in pairs(weights) do total += w end
+	if total <= 0.001 then addWeight("Consumer Goods", 1); total = 1 end
+	local cg = items:FindFirstChild("Consumer Goods")
+	if cg then
+		local cgWeight = math.max(0.25, 1 - total)
+		weights[cg] = (weights[cg] or 0) + cgWeight
+	end
+	local sum = 0
+	for _, w in pairs(weights) do sum += w end
+	if sum > 0 then for item, w in pairs(weights) do weights[item] = w / sum end end
+
+	if Config.UseCustomProduction then
+		local custom = {}
+		local function addCustom(name, w)
+			local item = items:FindFirstChild(name)
+			if item and w > 0 then custom[item] = w end
+		end
+		addCustom("Infantry Equipment", Config.ProdInfantry)
+		addCustom("Tank Parts", Config.ProdTank)
+		addCustom("Anti-Tank", Config.ProdAntiTank)
+		addCustom("Fuel", Config.ProdFuel)
+		addCustom("Consumer Goods", Config.ProdConsumer)
+		local csum = 0
+		for _, w in pairs(custom) do csum += w end
+		if csum > 0 then
+			weights = {}
+			for it, w in pairs(custom) do weights[it] = w / csum end
+		end
+	end
+	return weights
+end
+
+-- ============================================================================
+-- Budget: keep the daily profit positive. The game charges each division an
+-- upkeep (Military Personnel Expenses) plus Navy Expenses, while only Consumer
+-- Goods factories generate tax income (~35 per factory). When profit drops
+-- below the margin the Consumer Goods share is raised; the army goal is capped
+-- by what that share can pay for.
+-- ============================================================================
+local TAX_PER_CG_FACTORY = 35
+local MAX_CG_SHARE = 0.6
+local budgetState = { lastProfit = nil, lastAt = -100, targetShare = nil }
+
+local function economyInfo(country)
+	local eco = getChild(country, "Economy")
+	if not eco then return nil end
+	local function num(name)
+		local v = eco:FindFirstChild(name)
+		if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return tonumber(v.Value) end
+		return nil
+	end
+	local tax = num("Consumer Goods Tax Income")
+	local military = num("Military Personnel Expenses")
+	local navy = num("Navy Expenses") or 0
+	local profit = getAttr(eco, "profit", nil)
+	if type(profit) ~= "number" then
+		if tax and military then profit = tax - military - navy else return nil end
+	end
+	return { profit = profit, tax = tax or 0, military = military or 0, navy = navy }
+end
+
+local getEligibleTechs
+local cheapestTechCache = { t = -100, country = nil, price = nil }
+
+local function budgetAdjustedWeights(country, weights)
+	local items = getChild(country, "ProductionItems")
+	local cg = items and items:FindFirstChild("Consumer Goods")
+	if not cg then return weights end
+	local info = economyInfo(country)
+	if not info then return weights end
+	local factories = getAttr(country, "factories", 0) or 0
+	if factories <= 0 then return weights end
+	local margin = Config.MoneyMargin or 400
+	local money = getAttr(country, "money", 0) or 0
+	if money < 0 then margin += math.min(2500, -money / 40) end
+	-- Save up for the next big purchase: the cheapest eligible technology and,
+	-- while at war, our first warships. A higher daily profit target raises the
+	-- Consumer Goods share so the treasury actually fills up and research runs.
+	local savingsNeed = 0
+	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechs then
+		local cheapest = nil
+		if cheapestTechCache.country == country and (os.clock() - cheapestTechCache.t) < 3 then
+			cheapest = cheapestTechCache.price
+		else
+			local ok, list, _, freeSlots = pcall(getEligibleTechs, country)
+			if ok and type(list) == "table" and (freeSlots or 0) > 0 then
+				for _, techInfo in ipairs(list) do
+					if not techInfo.purchased and (cheapest == nil or techInfo.price < cheapest) then cheapest = techInfo.price end
+				end
+			end
+			cheapestTechCache.t = os.clock()
+			cheapestTechCache.country = country
+			cheapestTechCache.price = cheapest
+		end
+		if cheapest then
+			local need = cheapest + 5000 - money
+			if need > savingsNeed then savingsNeed = need end
+		end
+	end
+	local atWarNow = #enemyNames(country) > 0
+	if Config.AutoNavy and Config.NavyShare > 0 and atWarNow then
+		local techs = getChild(country, "Techs")
+		local navy = getChild(country, "Navy")
+		local dTech = techs and techs:FindFirstChild("Destroyer I")
+		if dTech and getAttr(dTech, "progress", 0) == 1 and navy then
+			local warships = 0
+			local fleetsFolder = navy:FindFirstChild("Fleets")
+			if fleetsFolder then
+				for _, fo in ipairs(fleetsFolder:GetChildren()) do
+					local f = fo:IsA("ObjectValue") and fo.Value
+					local ships = f and f:FindFirstChild("Ships")
+					if ships then
+						for _, ship in ipairs(ships:GetChildren()) do
+							if ship:IsA("ObjectValue") then
+								local st = tostring(getAttr(ship, "shipType"))
+								if not string.find(st, "Transport") then warships += 1 end
+							end
+						end
+					end
+				end
+			end
+			local cities = getChild(country, "Cities")
+			if cities then
+				for _, city in ipairs(cities:GetChildren()) do
+					local port = city:FindFirstChild("Port")
+					local docked = port and port:FindFirstChild("DockedShips")
+					if docked then
+						for _, ship in ipairs(docked:GetChildren()) do
+							if ship:IsA("ObjectValue") then
+								local st = tostring(getAttr(ship, "shipType"))
+								if not string.find(st, "Transport") then warships += 1 end
+							end
+						end
+					end
+				end
+			end
+			if warships < 2 then
+				local price = getAttr(dTech, "unitPrice", 0) or 0
+				if price <= 0 then price = getAttr(dTech, "price", 0) or 55000 end
+				if NavyCommon and NavyCommon.GetShipPrice then
+					local ok2, p = pcall(NavyCommon.GetShipPrice, dTech, navy)
+					if ok2 and type(p) == "number" then price = p end
+				end
+				local need = price + 8000 - money
+				if need > savingsNeed then savingsNeed = need end
+			end
+		end
+	end
+	if savingsNeed > 0 then
+		local scale = 0.5 + (Config.ResearchShare or 50) / 100
+		local capSave = atWarNow and 2200 or 4000
+		margin += math.clamp(savingsNeed / 6 * scale, 0, capSave)
+	end
+	local clock = os.clock()
+	local actualShare = getAttr(cg, "factoriesValue", 0) or 0
+	if budgetState.targetShare == nil or info.profit ~= budgetState.lastProfit or (clock - budgetState.lastAt) >= 20 then
+		local target = actualShare + (margin - info.profit) / (TAX_PER_CG_FACTORY * factories)
+		budgetState.targetShare = math.clamp(target, 0.02, MAX_CG_SHARE)
+		budgetState.lastProfit = info.profit
+		budgetState.lastAt = clock
+	end
+	local share = budgetState.targetShare
+	local othersSum = 0
+	for item, w in pairs(weights) do
+		if item ~= cg then othersSum += w end
+	end
+	local adjusted = {}
+	for item, w in pairs(weights) do
+		if item ~= cg then adjusted[item] = othersSum > 0 and (w / othersSum * (1 - share)) or 0 end
+	end
+	adjusted[cg] = share
+	return adjusted
+end
+
+local function affordableDivisions(country)
+	local factories = getAttr(country, "factories", 0) or 0
+	if factories <= 0 then return nil end
+	local info = economyInfo(country)
+	if not info then return nil end
+	local divisions = getAttr(country, "divisions", 0) or 0
+	local upkeepPer = 50
+	if divisions > 0 and info.military > 0 then
+		local per = info.military / divisions
+		if per > 1 then upkeepPer = per end
+	end
+	local cg = country.ProductionItems and country.ProductionItems:FindFirstChild("Consumer Goods")
+	local cgFactories = cg and (getAttr(cg, "factories", 0) or 0) or 0
+	local base = math.max(0, info.tax - cgFactories * TAX_PER_CG_FACTORY)
+	local maxTax = base + factories * MAX_CG_SHARE * TAX_PER_CG_FACTORY
+	local margin = math.max(200, Config.MoneyMargin or 400)
+	return math.max(0, math.floor((maxTax - info.navy - margin) / upkeepPer))
+end
+
+local function managerProduction(country)
+	local items = getChild(country, "ProductionItems")
+	if not items then return end
+	local children = items:GetChildren()
+	local currentSum = 0
+	for _, item in ipairs(children) do currentSum += getAttr(item, "factoriesValue", 0) or 0 end
+	local target = computeProductionWeights(country)
+	target = budgetAdjustedWeights(country, target)
+	for _, item in ipairs(children) do
+		local current = getAttr(item, "factoriesValue", 0) or 0
+		local normalizedCurrent = currentSum > 0 and current / currentSum or 0
+		local wanted = target[item] or 0
+		if math.abs(normalizedCurrent - wanted) > 0.03 then
+			if canCall("prod_" .. item.Name, 3) then
+				fire(ProductionRemotes.SetProductionPercentage, item, wanted)
+				markAction()
+			end
+		end
+	end
+end
+
+local function queueCount(instance, queueAttr, startAttr)
+	local q = getAttr(instance, queueAttr)
+	if type(q) == "number" then return math.max(0, math.floor(q)) end
+	if getAttr(instance, startAttr) then return 1 end
+	return 0
+end
+
+local getResearchWish
+
+local function managerCities(country)
+	local cities = getChild(country, "Cities")
+	local techs = getChild(country, "Techs")
+	if not cities or not techs then return end
+	local money = getAttr(country, "money", 0) or 0
+	local manpower = getAttr(country, "manpower", 0) or 0
+	local queuedFactories = 0
+	for _, city in ipairs(cities:GetChildren()) do
+		queuedFactories += queueCount(city, "factoryBuildQueue", "factoryBuildStart")
+	end
+	local countryFactories = getAttr(country, "factories", 0) or 0
+	local factoryPrice = getAttr(techs, "factoryPrice", 0) or 0
+	local factoryPriceMult = getAttr(techs, "factoryPriceMultiplier", 0) or 0
+	local factoryTotalMult = getAttr(techs, "factoryTotalPriceMultiplier", 0) or 0
+	local factoryManpower = getAttr(techs, "factoryManpowerPrice", 0) or 0
+	local defensePrice = getAttr(techs, "cityDefensesPrice", 0) or 0
+	local defensePriceMult = getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
+	local wish = getResearchWish(country, 25000)
+	local reserve = math.max(0, Config.ReserveMoney)
+
+	local bestCity, bestCost = nil, math.huge
+	for _, city in ipairs(cities:GetChildren()) do
+		local factories = getAttr(city, "factories", 0) or 0
+		local maxFactories = getAttr(city, "maxFactories", 0) or 0
+		local q = queueCount(city, "factoryBuildQueue", "factoryBuildStart")
+		if factories + q < maxFactories then
+			local cost = factoryPrice * (1 + (factories + q) * factoryPriceMult + (countryFactories + queuedFactories) * factoryTotalMult)
+			if cost < bestCost then bestCity, bestCost = city, cost end
+		end
+	end
+	if bestCity and money >= bestCost + reserve + wish and manpower >= factoryManpower + 500 and canCall("factoryBuy", 1.5) then
+		fire(CitiesRemotes.PurchaseFactory, bestCity); markAction(); money -= bestCost; manpower -= factoryManpower
+	end
+
+	local bestDefCity, bestDefCost = nil, math.huge
+	for _, city in ipairs(cities:GetChildren()) do
+		local defenses = getAttr(city, "defenses", 0) or 0
+		local maxDefenses = getAttr(city, "maxDefenses", 0) or 0
+		local q = queueCount(city, "defenseBuildQueue", "defenseBuildStart")
+		if defenses + q < maxDefenses then
+			local cost = defensePrice * (1 + (defenses + q) * defensePriceMult)
+			if cost < bestDefCost then bestDefCity, bestDefCost = city, cost end
+		end
+	end
+	if bestDefCity and money >= bestDefCost + reserve + wish and canCall("defenseBuy", 2) then
+		fire(CitiesRemotes.PurchaseDefense, bestDefCity); markAction()
+	end
+end
+
+local TECH_PRIORITY = {
+	"Industry I", "Industry II", "Industry III",
+	"Infantry Equipment II", "Infantry Equipment III", "Infantry Equipment IV",
+	"Tank Parts II", "Tank Parts III", "Tank Parts IV",
+	"Tank Turret I", "Tank Turret II", "Tank Turret III", "Tank Turret IV",
+	"Anti-Tank I", "Anti-Tank II", "Anti-Tank III",
+	"Infantry Attack Equipment I", "Infantry Attack Equipment II",
+	"Infantry Armor II", "Infantry Armor III", "Infantry Armor IV",
+	"Support Equipment I", "Support Equipment II", "Support Equipment III",
+	"Housing I", "Housing II", "Housing III",
+	"Mechanization I", "Mechanization II", "Mechanization III",
+	"Fortifications I", "Fortifications II", "Fortifications III",
+	"Anti Air I", "Anti Air II", "Anti Air III",
+	"Airfield I", "Airfield II", "Airfield III",
+	"Fighter I", "Fighter II", "CAS I", "CAS II", "Bomber I", "Bomber II",
+	"Shipyard I", "Shipyard II", "Shipyard III",
+	"Destroyer I", "Destroyer II", "Battleship I", "Battleship II",
+	"Submarine I", "Submarine II", "Transport Ship I", "Transport Ship II",
+	"Aircraft Carrier I", "Nuclear-Powered Carrier",
+	"Coastal Defences", "Naval Mines",
+	"Intelligence I", "Intelligence II", "Intelligence III",
+	"Bridges", "Railways", "Underground Industry", "Nuclear Protection",
+	"Ballistic Missiles I", "Ballistic Missiles II", "Ballistic Missiles III",
+	"Uranium Mining", "Uranium Enrichment", "Nuke", "Hydrogen Bomb",
+	"Drones I", "Drones II", "Poison Gas", "Gas Masks", "Nuclear Submarine",
+}
+
+local function isTechDone(country, name)
+	local tech = country.Techs and country.Techs:FindFirstChild(name)
+	return tech ~= nil and getAttr(tech, "progress", 0) == 1
+end
+
+local function techRequirementsMet(country, name)
+	local info = ResearchCommon and ResearchCommon.techs and ResearchCommon.techs[name]
+	if not info then return true end
+	for _, req in ipairs(info.required or {}) do
+		if not isTechDone(country, req) then return false end
+	end
+	return true
+end
+
+getEligibleTechs = function(country)
+	local techs = getChild(country, "Techs")
+	local slots = getChild(country, "ResearchSlots")
+	if not techs or not slots then return {}, {}, 0 end
+	local inProgress = {}
+	local freeSlots = 0
+	for _, slot in ipairs(slots:GetChildren()) do
+		if slot:IsA("ObjectValue") and slot.Value then inProgress[slot.Value.Name] = true
+		else freeSlots += 1 end
+	end
+	local list = {}
+	if freeSlots <= 0 then return list, inProgress, freeSlots end
+	for _, tech in ipairs(techs:GetChildren()) do
+		if tech:IsA("ObjectValue") and getAttr(tech, "progress", 0) < 1 and not inProgress[tech.Name] then
+			local name = tech.Name
+			if techRequirementsMet(country, name) then
+				local blocked = false
+				if ResearchCommon then
+					if ResearchCommon.GetTechBlockReason then blocked = ResearchCommon.GetTechBlockReason(name) ~= nil end
+					if not blocked and ResearchCommon.GetFacilityBlockReason then blocked = ResearchCommon.GetFacilityBlockReason(name, country) ~= nil end
+				end
+				if not blocked then
+					local purchased = getAttr(tech, "purchased") == true
+					local price = getAttr(tech, "price", 0) or 0
+					list[#list + 1] = { tech = tech, name = name, price = price, purchased = purchased }
+				end
+			end
+		end
+	end
+	return list, inProgress, freeSlots
+end
+
+function getResearchWish(country, cap)
+	local list, _, freeSlots = getEligibleTechs(country)
+	if freeSlots <= 0 then return 0 end
+	local wish = math.huge
+	for _, info in ipairs(list) do
+		local cost = info.purchased and 0 or info.price
+		if cost < wish then wish = cost end
+	end
+	if wish == math.huge then return 0 end
+	return math.min(wish, cap or 0)
+end
+
+local function managerResearch(country)
+	local eligible, inProgress, freeSlots = getEligibleTechs(country)
+	if freeSlots <= 0 or #eligible == 0 then return end
+	local byName = {}
+	for _, info in ipairs(eligible) do byName[info.name] = info end
+	local ordered = {}
+	local used = {}
+	for _, name in ipairs(TECH_PRIORITY) do
+		local info = byName[name]
+		if info and not used[info.tech] then used[info.tech] = true; ordered[#ordered + 1] = info end
+	end
+	local rest = {}
+	for _, info in ipairs(eligible) do if not used[info.tech] then rest[#rest + 1] = info end end
+	table.sort(rest, function(a, b)
+		if a.price ~= b.price then return a.price < b.price end
+		return a.name < b.name
+	end)
+	for _, info in ipairs(rest) do ordered[#ordered + 1] = info end
+
+	local money = getAttr(country, "money", 0) or 0
+	local reserve = 2000 + math.floor((100 - Config.ResearchShare) * 40)
+	for _, info in ipairs(ordered) do
+		if freeSlots <= 0 then break end
+		if not info.purchased then
+			if money >= info.price + reserve and canCall("techBuy", 1.5) then
+				local ok = invoke(ResearchRemotes.TryPurchaseTech, info.tech)
+				if ok then info.purchased = true; money -= info.price end
+			end
+		end
+		if info.purchased and not inProgress[info.name] then
+			if canCall("researchStart_" .. info.name, 1) then
+				fire(ResearchRemotes.StartResearch, info.tech)
+				inProgress[info.name] = true
+				freeSlots -= 1
+				markAction()
+			end
+		end
+	end
+end
+
+local FOCUS_KEYWORDS = {
+	"Factory Productivity", "Research Speed", "Consumer Goods Income", "Political Power Gain",
+	"Manpower", "Division", "Attack", "Defense", "Stability", "Factory", "Airfield", "Ship",
+	"Navy", "Missile", "Nuke", "Uranium", "Cost", "Build Time", "Replenishment", "Bunker",
+	"Industry", "Air", "Research", "Trade", "Speed", "Army", "Expenses", "Upkeep",
+}
+
+local function focusScore(focus)
+	local text = string.lower(focus.Name)
+	local lines = jdec(getAttr(focus, "effectLines"), nil)
+	if type(lines) == "table" then
+		for _, line in ipairs(lines) do text = text .. " " .. string.lower(tostring(line)) end
+	end
+	local tooltip = getAttr(focus, "tooltipDescription")
+	if type(tooltip) == "string" then text = text .. " " .. string.lower(tooltip) end
+	local score = 0
+	for _, keyword in ipairs(FOCUS_KEYWORDS) do
+		if string.find(text, string.lower(keyword), 1, true) then score += 1 end
+	end
+	score -= (getAttr(focus, "ppCost", 0) or 0) / 200
+	return score
+end
+
+local function stabilityInfo(country)
+	local gov = getChild(country, "Government")
+	local stability = getAttr(gov, "stability", 60) or 60
+	local target = getAttr(gov, "stabilityTarget", stability) or stability
+	local tension = 0
+	if CivilWarCommon and CivilWarCommon.GetTension then
+		local ok, t = pcall(CivilWarCommon.GetTension, country)
+		if ok and type(t) == "number" then tension = t end
+	end
+	local oppSupport = 0
+	if StabilityCommon and StabilityCommon.GetStrongestOpposition then
+		local ok, _, sup = pcall(StabilityCommon.GetStrongestOpposition, country)
+		if ok and type(sup) == "number" then oppSupport = sup end
+	end
+	local ops = 0
+	if StabilityCommon and StabilityCommon.GetForeignOperations then
+		local ok, list = pcall(StabilityCommon.GetForeignOperations, country)
+		if ok and type(list) == "table" then ops = #list end
+	end
+	return stability, target, tension, oppSupport, ops
+end
+
+-- The country is close to unrest: save PP for Crackdown and stop starting wars.
+local function stabilityDanger(country)
+	local stability, target, tension, oppSupport, ops = stabilityInfo(country)
+	return tension > 0 or stability < 48 or target < 42 or ops > 0 or oppSupport >= 25
+end
+
+-- PP kept aside for stability decisions (and for a war of independence when the
+-- country is someone's puppet). Discretionary spending uses this reserve.
+local function stabilityPPReserve(country)
+	local reserve = 25
+	if stabilityDanger(country) then reserve = 95 end
+	local suzerain = getAttr(country, "puppetOf")
+	if suzerain then
+		local needPP = 200
+		if DiplomacyCommon and DiplomacyCommon.GetBreakFreeCosts then
+			local ok, a = pcall(DiplomacyCommon.GetBreakFreeCosts, country)
+			if ok and type(a) == "number" then needPP = a end
+		end
+		local locked = false
+		if DiplomacyCommon and DiplomacyCommon.IsInPuppetIntegrationPeriod then
+			local ok, r = pcall(DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
+			if ok then locked = r == true end
+		end
+		if not locked and needPP > reserve then reserve = needPP end
+	end
+	return reserve
+end
+
+local function managerGovernment(country)
+	local gov = getChild(country, "Government")
+	if not gov then return end
+	local focuses = getChild(gov, "Focuses")
+	if not focuses then return end
+	local current = jdec(getAttr(gov, "currentFocuses"), {})
+	if type(current) ~= "table" then current = {} end
+	if #current > 0 then return end
+	for _, focus in ipairs(focuses:GetChildren()) do
+		local progress = getAttr(focus, "progress", 0) or 0
+		if focus:IsA("ObjectValue") and progress > 0 and progress < 1 then return end
+	end
+	if not canCall("focusStart", 4) then return end
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local best, bestScore = nil, -math.huge
+	for _, focus in ipairs(focuses:GetChildren()) do
+		if focus:IsA("ObjectValue") and getAttr(focus, "progress", 0) < 1 then
+			local required = jdec(getAttr(focus, "required"), {})
+			local ok = true
+			for _, reqName in ipairs(required) do
+				local reqFocus = focuses:FindFirstChild(reqName)
+				if not reqFocus or getAttr(reqFocus, "progress", 0) ~= 1 then ok = false; break end
+			end
+			local cost = getAttr(focus, "ppCost", 0) or 0
+			if ok and pp >= cost + 10 + stabilityPPReserve(country) then
+				local score = focusScore(focus)
+				if score > bestScore then best, bestScore = focus, score end
+			end
+		end
+	end
+	if best then invoke(GovernmentRemotes.TryStartFocus, best); markAction() end
+end
+
+local function managerPolicies(country)
+	if not PoliciesCommon then return end
+	local gov = getChild(country, "Government")
+	if not gov then return end
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local stability, target, tension, oppSupport, ops = stabilityInfo(country)
+	local enemies = enemyNames(country)
+	local atWar = #enemies > 0
+	local active = {}
+	if PoliciesCommon.GetActiveLaws then
+		local ok, laws = pcall(PoliciesCommon.GetActiveLaws, country)
+		if ok and type(laws) == "table" then active = laws end
+	end
+	local reserve = stabilityPPReserve(country)
+	local function tryEnact(categoryId, lawId)
+		if active[categoryId] == lawId then return end
+		if not canCall("policy_" .. categoryId, 6) then return end
+		local blockReason = nil
+		if PoliciesCommon.GetEnactBlockReason then
+			local ok, reason = pcall(PoliciesCommon.GetEnactBlockReason, country, categoryId, lawId)
+			if ok then blockReason = reason end
+		end
+		if blockReason then return end
+		local ok, r = invoke(GovernmentRemotes.TryEnactPolicy, categoryId, lawId)
+		if r ~= false then markAction() end
+	end
+	local conscription = active.Conscription
+	-- Conscription laws cost stability: only escalate when the country is calm.
+	if conscription ~= "Total" and atWar and stability >= 52 and pp >= 200 + reserve then tryEnact("Conscription", "Total")
+	elseif conscription ~= "Extensive" and conscription ~= "Total" and stability >= 44 and pp >= 100 + reserve then tryEnact("Conscription", "Extensive")
+	elseif conscription ~= "Limited" and conscription ~= "Extensive" and conscription ~= "Total" and pp >= 50 + reserve then tryEnact("Conscription", "Limited") end
+	if atWar and stability >= 40 then
+		if active.Economy ~= "TotalWar" and pp >= 150 + reserve then tryEnact("Economy", "TotalWar")
+		elseif active.Economy ~= "War" and active.Economy ~= "TotalWar" and pp >= 75 + reserve then tryEnact("Economy", "War") end
+	end
+	-- Public order: stability first. Propaganda is cheap (+10 stability); Martial
+	-- Law (+25, halves foreign influence) is the emergency brake when unrest
+	-- builds and Crackdown is not running.
+	if stability < 62 and pp >= 50 + 10 then
+		if active.PublicOrder == nil or active.PublicOrder == "FreePress" then tryEnact("PublicOrder", "Propaganda") end
+	end
+	if (stability < 34 or tension > 0) and pp >= 150 + 10 then
+		if active.PublicOrder ~= "MartialLaw" then
+			local crackdownActive = StabilityCommon and StabilityCommon.IsDecisionActive and StabilityCommon.IsDecisionActive(country, "Crackdown", now())
+			if not crackdownActive then tryEnact("PublicOrder", "MartialLaw") end
+		end
+	end
+end
+
+local function managerStability(country)
+	if not StabilityCommon then return end
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local stability, target, tension, oppSupport, ops = stabilityInfo(country)
+	BotStatus.stability = math.floor(stability)
+	BotStatus.tension = math.floor(tension)
+	local serverNow = now()
+	local crackdownCost = 75
+	if StabilityCommon.GetDecisionPPCost then
+		local ok, c = pcall(StabilityCommon.GetDecisionPPCost, country, "Crackdown")
+		if ok and type(c) == "number" then crackdownCost = c end
+	end
+	local crackdownActive = StabilityCommon.IsDecisionActive(country, "Crackdown", serverNow)
+	-- Crackdown ends every foreign operation against us, blocks uprisings and
+	-- adds +15..20 stability for 3 minutes: use it as soon as stability starts
+	-- sliding, unrest tension appears or a hostile operation is detected.
+	local needCrackdown = tension > 0
+		or stability < 46
+		or target < 42
+		or (oppSupport >= 25 and stability < 55)
+		or (ops > 0 and stability < 60)
+	if needCrackdown and not crackdownActive and pp >= crackdownCost + 10 then
+		if canCall("decision_crackdown", 5) and StabilityCommon.GetDecisionCooldownLeft(country, "Crackdown", serverNow) <= 0 then
+			invoke(GovernmentRemotes.TryStabilityDecision, "Crackdown"); markAction()
+		end
+	end
+	if ops > 0 and pp >= 40 + 10 then
+		if canCall("decision_counterintel", 5) and not StabilityCommon.IsDecisionActive(country, "CounterIntelligence", serverNow) then
+			if StabilityCommon.GetDecisionCooldownLeft(country, "CounterIntelligence", serverNow) <= 0 then
+				invoke(GovernmentRemotes.TryStabilityDecision, "CounterIntelligence"); markAction()
+			end
+		end
+	end
+end
+
+local function managerOperations(country)
+	if not StabilityCommon or not StabilityCommon.Operations then return end
+	if Config.Aggression < 30 and #enemyNames(country) == 0 then return end
+	if stabilityDanger(country) then return end
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local money = getAttr(country, "money", 0) or 0
+	local wish = getResearchWish(country, 50000)
+	local enemies = enemyNames(country)
+	local targets = {}
+	for _, name in ipairs(enemies) do
+		local obj = countryByName[name]
+		if obj and getAttr(obj, "isDead") ~= true then targets[#targets + 1] = obj end
+	end
+	if #targets == 0 then
+		local border = getBorderCountries(country)
+		local best, bestPower = nil, -1
+		for name in pairs(border) do
+			local obj = countryByName[name]
+			if obj and not isFriendlyName(country, name) and getAttr(obj, "isDead") ~= true and getAttr(obj, "puppetOf") == nil then
+				local power = countryPower(obj)
+				if power > bestPower then best, bestPower = obj, power end
+			end
+		end
+		if best then targets[1] = best end
+	end
+	for _, target in ipairs(targets) do
+		if StabilityCommon.GetOperationBlockReason then
+			local ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "Propaganda")
+			if ok and reason == nil and pp >= 40 + 15 and money >= 20000 + 30000 + wish and canCall("op_prop_" .. target.Name, 25) then
+				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "Propaganda")
+				if r then pp -= 40; money -= 20000; markAction() end
+			end
+			ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "FundParty")
+			if ok and reason == nil and pp >= 30 + 15 and money >= 15000 + 30000 + wish and canCall("op_fund_" .. target.Name, 30) then
+				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "FundParty")
+				if r then pp -= 30; money -= 15000; markAction() end
+			end
+			ok, reason = pcall(StabilityCommon.GetOperationBlockReason, country, target, "Coup")
+			if ok and reason == nil and pp >= 150 + 15 and money >= 100000 + 30000 + wish and canCall("op_coup_" .. target.Name, 40) then
+				local r = invoke(DiplomacyRemotes.TryStartOperation, target, "Coup")
+				if r then pp -= 150; money -= 100000; markAction() end
+			end
+		end
+	end
+end
+
+local function hasActiveTruce(country, targetName)
+	local _, _, _, truces = getDiplomacySets(country)
+	local truce = truces[targetName]
+	if not truce then return false end
+	local expiration = getAttr(truce, "expirationTime")
+	if type(expiration) == "number" and expiration <= now() then return false end
+	return true
+end
+
+local function justificationActive(just)
+	if not just then return false end
+	if getAttr(just, "completed") ~= true then return true end
+	local expiration = getAttr(just, "expirationTime")
+	if type(expiration) == "number" then return expiration > now() end
+	return true
+end
+
+-- Страны, против которых идёт (или готова) причина войны: пока мира — копим войска у их границы.
+-- Country the user picked in the menu ("War Target"). Empty = automatic.
+local function getTargetCountry(country)
+	local name = Config.TargetCountry
+	if type(name) ~= "string" or name == "" then return nil end
+	local obj = countryByName[name]
+	if not obj or obj == country or getAttr(obj, "isDead") == true then return nil end
+	if isFriendlyName(country, name) then return nil end
+	return obj, name
+end
+
+local function getStagingTargets(country)
+	local staging, list = {}, {}
+	if #enemyNames(country) == 0 then
+		local _, _, _, _, justifications = getDiplomacySets(country)
+		for name, just in pairs(justifications) do
+			local target = countryByName[name]
+			if target and getAttr(target, "isDead") ~= true and not isFriendlyName(country, name) and justificationActive(just) then
+				staging[name] = true
+				list[#list + 1] = name
+			end
+		end
+	end
+	local targetObj, targetName = getTargetCountry(country)
+	if targetObj and not staging[targetName] then
+		staging[targetName] = true
+		list[#list + 1] = targetName
+	end
+	table.sort(list)
+	return staging, list
+end
+
+local function pickWarTarget(country)
+	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
+	local border = getBorderCountries(country)
+	local neighbours = {}
+	local rawNeighbours = getAttr(country, "neighbours")
+	if type(rawNeighbours) == "string" then
+		local list = jdec(rawNeighbours, {})
+		if type(list) == "table" then for _, name in ipairs(list) do neighbours[name] = true end end
+	end
+	local myPower = countryPower(country)
+	local best, bestScore = nil, -math.huge
+	for name, obj in pairs(countryByName) do
+		if obj and name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
+			and not isFriendlyName(country, name) and getAttr(obj, "isDead") ~= true
+			and not hasActiveTruce(country, name) and not justificationActive(justifications[name]) then
+			local power = countryPower(obj)
+			local score = (myPower - power)
+			if border[name] then score += 140 elseif neighbours[name] then score += 20 end
+			if getAttr(obj, "puppetOf") ~= nil then score -= 1000 end
+			if obj.Value == nil then score += 25 else score -= 40 end
+			if power > myPower * 1.35 then score -= 180 end
+			if Config.Aggression > 60 then score += (myPower - power) * 0.5 end
+			if score > bestScore then best, bestScore = obj, score end
+		end
+	end
+	return best
+end
+
+local function managerDiplomacy(country)
+	local enemies, allies, puppets, _, justifications = getDiplomacySets(country)
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local money = getAttr(country, "money", 0) or 0
+	local stability, stabilityTarget, tension, oppSupport, foreignOps = stabilityInfo(country)
+	local ppReserve = stabilityPPReserve(country)
+	local myPower = countryPower(country)
+	local aggression = Config.Aggression
+	local maxWars = aggression >= 70 and 4 or (aggression >= 40 and 2 or 1)
+	local maxJust = aggression >= 70 and 4 or (aggression >= 40 and 2 or 1)
+
+	local chosenTarget, chosenName = getTargetCountry(country)
+	for name, just in pairs(justifications) do
+		local target = countryByName[name]
+		if target and getAttr(target, "isDead") ~= true and not enemies[name] then
+			local completed = getAttr(just, "completed") == true
+			local expiration = getAttr(just, "expirationTime")
+			local expired = type(expiration) == "number" and expiration <= now()
+			if completed and not expired and canCall("declare_" .. name, 3) then
+				if stability >= 45 and stabilityTarget >= 40 then
+					local ready = true
+					if chosenName == name and chosenTarget then
+						-- User picked this country: declare only when the army is
+						-- stronger than the target (prepare, build divisions, then attack).
+						local myDiv = getAttr(country, "divisions", 0) or 0
+						local theirDiv = getAttr(chosenTarget, "divisions", 0) or 0
+						local need = math.max(6, math.floor(theirDiv * 1.15 + 0.5))
+						ready = myDiv >= need
+						if not ready then BotStatus.note = "preparing vs " .. name .. " (" .. myDiv .. "/" .. need .. " div)" end
+					end
+					if ready then
+						local ok = invoke(DiplomacyRemotes.TryDeclareWar, target)
+						if ok then markAction() end
+					end
+				end
+			end
+		end
+	end
+
+	local activeJustifications = 0
+	for _, just in pairs(justifications) do
+		if justificationActive(just) then activeJustifications += 1 end
+	end
+	local justifyTarget = nil
+	if chosenTarget and not enemies[chosenName] and not justifications[chosenName] then
+		justifyTarget = chosenTarget
+	elseif not chosenTarget then
+		if #enemyNames(country) < maxWars and activeJustifications < maxJust then justifyTarget = pickWarTarget(country) end
+	end
+	if justifyTarget then
+		local minStab = chosenTarget and 45 or 50
+		local minTarget = chosenTarget and 40 or 45
+		if stability >= minStab and stabilityTarget >= minTarget and pp >= 60 + ppReserve then
+			local cost = 50
+			if DiplomacyCommon and DiplomacyCommon.GetJustificationCosts then
+				local ok, ppCost = pcall(DiplomacyCommon.GetJustificationCosts, country, justifyTarget)
+				if ok and type(ppCost) == "number" then cost = ppCost end
+			end
+			if pp >= cost + 15 + ppReserve and canCall("justify_" .. justifyTarget.Name, 5) then
+				local ok = invoke(DiplomacyRemotes.TryJustifyWar, justifyTarget)
+				if ok then markAction() end
+			end
+		end
+	end
+
+	local diplomacy = getChild(country, "Diplomacy")
+	if diplomacy then
+		local requests = getChild(diplomacy, "AllianceRequests")
+		if requests then
+			for _, v in ipairs(requests:GetChildren()) do
+				if v:IsA("ObjectValue") and canCall("allyreq_" .. v.Name, 5) then
+					local requester = v.Value or countryByName[v.Name]
+					if requester then fire(DiplomacyRemotes.AllianceRequestResponse, requester, true) end
+				end
+			end
+		end
+	end
+
+	if Config.AutoAlliance then
+		local allianceCost = getAttr(getChild(country, "Government"), "allianceRequestPPCost", 10) or 10
+		if pp >= allianceCost + 30 + ppReserve and canCall("allyRequest", 20) then
+			local gov = getChild(country, "Government")
+			local myIdeology = getAttr(gov, "ideology")
+			local candidates = {}
+			for name, obj in pairs(countryByName) do
+				if name ~= country.Name and not allies[name] and not puppets[name] and not enemies[name]
+					and getAttr(obj, "isDead") ~= true and not hasActiveTruce(country, name)
+					and not isFriendlyName(country, name) then
+					local otherGov = getChild(obj, "Government")
+					if getAttr(otherGov, "ideology") == myIdeology then candidates[#candidates + 1] = obj end
+				end
+			end
+			table.sort(candidates, function(a, b) return countryPower(a) > countryPower(b) end)
+			local target = candidates[1]
+			if target and canCall("allyTry_" .. target.Name, 45) then
+				invoke(DiplomacyRemotes.TryRequestAlliance, target)
+			end
+		end
+	end
+
+	local enemyList = enemyNames(country)
+	if #enemyList > 0 and countKeys(allies) > 0 and canCall("callAllies", 45) then
+		local targetObj = countryByName[enemyList[1]]
+		if targetObj then fire(DiplomacyRemotes.AllianceCallToWar, targetObj) end
+	end
+
+	local wantPeace = stability < 45 or stabilityTarget < 40 or tension > 0 or foreignOps > 0
+	for _, name in ipairs(enemyList) do
+		local target = countryByName[name]
+		if target and canCall("peaceOffer_" .. name, 60) then
+			local enemyPower = countryPower(target)
+			if wantPeace or myPower < enemyPower * 0.55 then
+				local treaty = { money = 0, manpower = 0, puppet = false, takeTiles = {}, giveTiles = {}, treatyType = "Peace" }
+				invoke(DiplomacyRemotes.TrySendTreaty, target, treaty)
+			end
+		end
+	end
+
+	local suzerain = getAttr(country, "puppetOf")
+	if suzerain and canCall("breakFree", 15) then
+		local locked = false
+		if DiplomacyCommon and DiplomacyCommon.IsInPuppetIntegrationPeriod then
+			local ok, r = pcall(DiplomacyCommon.IsInPuppetIntegrationPeriod, country)
+			if ok then locked = r == true end
+		end
+		if not locked then
+			local needPP, needMoney, needManpower = 0, 0, 0
+			if DiplomacyCommon and DiplomacyCommon.GetBreakFreeCosts then
+				local ok, a, b, c = pcall(DiplomacyCommon.GetBreakFreeCosts, country)
+				if ok then
+					needPP = tonumber(a) or 0
+					needMoney = tonumber(b) or 0
+					needManpower = tonumber(c) or 0
+				end
+			end
+			if pp >= needPP and money >= needMoney and (getAttr(country, "manpower", 0) or 0) >= needManpower then
+				local ok, r = invoke(DiplomacyRemotes.TryBreakFree)
+				if ok and r then markAction() end
+			end
+		end
+	end
+
+	local formables = getChild(country, "Formables")
+	if formables and canCall("formableCheck", 20) then
+		for _, f in ipairs(formables:GetChildren()) do
+			if getAttr(f, "Ready") == true and getAttr(f, "Formed") ~= true then
+				invoke(GovernmentRemotes.TryFormCountry, f.Name); break
+			end
+		end
+	end
+end
+
+local function classCounts(country)
+	local army = getChild(country, "Army")
+	local classes = army and getChild(army, "Classes")
+	local result = {}
+	if not classes then return result end
+	for _, class in ipairs(classes:GetChildren()) do
+		result[class.Name] = {
+			obj = class,
+			count = getAttr(class, "count", 0) or 0,
+			target = getAttr(class, "target", 0) or 0,
+			baseCost = getAttr(class, "baseCost", 2000) or 2000,
+			costIncrease = getAttr(class, "costIncrease", 1.15) or 1.15,
+		}
+	end
+	return result
+end
+
+local function managerArmyTargets(country)
+	local army = getChild(country, "Army")
+	if not army then return end
+	local classes = classCounts(country)
+	local factories = getAttr(country, "factories", 0) or 0
+	local staging = getStagingTargets(country)
+	local warPrep = next(staging) ~= nil and 1.3 or 1
+	local goal = math.clamp(math.floor(factories * (0.5 + Config.ArmyBudgetShare / 100 * 1.5) * warPrep), 12, 200)
+	local warEnemies = enemyNames(country)
+	if #warEnemies > 0 then
+		local enemyPower, myPower = 0, math.max(1, countryPower(country))
+		for _, name in ipairs(warEnemies) do
+			local obj = countryByName[name]
+			if obj then enemyPower += math.max(1, countryPower(obj)) end
+		end
+		local pressure = math.clamp(enemyPower / myPower, 0.7, 1.6)
+		goal = math.clamp(math.floor(goal * pressure + 0.5), 12, 200)
+	end
+	local targetObj = getTargetCountry(country)
+	if targetObj then
+		local targetDivs = getAttr(targetObj, "divisions", 0) or 0
+		local need = math.floor(targetDivs * 1.4 + 6 + 0.5)
+		if need > goal then goal = need end
+		goal = math.clamp(goal, 12, 200)
+	end
+	local affordable = affordableDivisions(country)
+	if affordable then
+		goal = math.min(goal, math.max(12, affordable))
+	end
+	local money = getAttr(country, "money", 0) or 0
+	local manpower = getAttr(country, "manpower", 0) or 0
+	local canAffordManpower = manpower >= 10000
+	local divisions = getAttr(country, "divisions", 0) or 0
+	local wish = getResearchWish(country, 25000)
+	local ratio = {
+		Infantry = Config.RatioInfantry / 100,
+		Tanks = Config.RatioTanks / 100,
+		AntiTank = Config.RatioAntiTank / 100,
+	}
+	local raised = 0
+	for name, r in pairs(ratio) do
+		local info = classes[name]
+		if info and raised < 3 then
+			local desired = math.min(100, math.floor(goal * r + 0.5))
+			local currentTarget = info.target
+			local maximum = math.max(info.target, info.count)
+			local cost = (1 + (info.costIncrease - 1) * maximum) * info.baseCost
+			if currentTarget < desired and money >= cost + 4500 + wish and canAffordManpower then
+				if canCall("armyTarget_" .. name, 2.5) then
+					local ok, result = invoke(ArmyRemotes.TryIncreaseTarget, info.obj)
+					if ok and result then money -= cost; raised += 1; markAction() end
+				end
+			elseif currentTarget > desired + 4 and info.count < currentTarget then
+				if canCall("armyReduce_" .. name, 15) then fire(ArmyRemotes.DescreaseTarget, info.obj) end
+			end
+		end
+	end
+	if manpower < 10000 then
+		local bonusBase = getAttr(army, "bonusBasePrice", 4000) or 4000
+		local bonusCoef = getAttr(army, "bonusCoef", 0.4) or 0.4
+		local price = (1 + (divisions + manpower / 10000) * bonusCoef) * bonusBase
+		if money >= price + 12000 + wish and canCall("buyManpower", 5) then
+			local ok, result = invoke(ArmyRemotes.TryBuyManpower)
+			if ok and result then markAction() end
+		end
+	end
+end
+
+local moveFallback = false
+
+local function setupArmyGroups(country)
+	local army = getChild(country, "Army")
+	if not army then return end
+	local groups = getChild(army, "Armies")
+	if not groups then return end
+	local maxArmies = getAttr(army, "maxArmies", 7) or 7
+	local divisions = getAttr(country, "divisions", 0) or 0
+	local desiredGroups = math.clamp(math.ceil(divisions / 10), 1, maxArmies)
+	local groupList = {}
+	for _, g in ipairs(groups:GetChildren()) do if g:IsA("Folder") then groupList[#groupList + 1] = g end end
+	if #groupList < desiredGroups and canCall("addArmy", 6) then fire(ArmyRemotes.AddArmy); markAction(); return end
+	local enemies = enemyNames(country)
+	local atWar = #enemies > 0
+
+	for index, group in ipairs(groupList) do
+		local key = group.Name
+		if getAttr(group, "fillNewTroops") ~= true and canCall("fill_" .. key, 8) then
+			fire(ArmyRemotes.SetArmySetting, group, "fillNewTroops", true)
+		end
+		-- FIXED: встроенный ИИ отрядов (Attack + Concentrated) уводил дивизии
+		-- в сторону и назад, споря с ручными приказами. Пока ручное управление
+		-- работает — отряды стоят в обороне, и все приказы даёт один мозг.
+		local wantedDeploy = "Even"
+		local wantedCommand = "Defend"
+		local wantedTargets = {}
+		if moveFallback and atWar then
+			wantedCommand = "Attack"
+			local border = getBorderCountries(country)
+			local pool = {}
+			for _, name in ipairs(enemies) do
+				if border[name] then pool[#pool + 1] = name end
+			end
+			if #pool == 0 then pool = enemies end
+			for i, name in ipairs(pool) do
+				if ((i - 1) % math.max(1, #groupList)) == (index - 1) then wantedTargets[#wantedTargets + 1] = name end
+			end
+			if #wantedTargets == 0 then wantedTargets[1] = pool[((index - 1) % #pool) + 1] end
+		end
+		if getAttr(group, "deploy") ~= wantedDeploy and canCall("deploy_" .. key, 8) then
+			fire(ArmyRemotes.SetArmySetting, group, "deploy", wantedDeploy)
+		end
+		if getAttr(group, "command") ~= wantedCommand and canCall("order_" .. key, 8) then
+			fire(ArmyRemotes.ChangeArmyOrder, group, wantedCommand)
+		end
+		local currentTargets = jdec(getAttr(group, "targetCountries"), {})
+		local same = type(currentTargets) == "table" and #currentTargets == #wantedTargets
+		if same then
+			for i = 1, #wantedTargets do
+				if currentTargets[i] ~= wantedTargets[i] then same = false; break end
+			end
+		end
+		if not same and canCall("targets_" .. key, 8) then
+			fire(ArmyRemotes.ChangeTargetCountries, group, wantedTargets)
+		end
+	end
+end
+
+local function assignTroopsToGroups(country)
+	local army = getChild(country, "Army")
+	local groups = army and getChild(army, "Armies")
+	if not groups then return end
+	local groupList = {}
+	for _, g in ipairs(groups:GetChildren()) do
+		if g:IsA("Folder") then
+			groupList[#groupList + 1] = {
+				obj = g,
+				divisions = getAttr(g, "divisions", 0) or 0,
+				max = getAttr(g, "MaxDivisions", 10) or 10,
+			}
+		end
+	end
+	if #groupList == 0 then return end
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) ~= "Color3" then return end
+	local myHex = myColor:ToHex()
+	local cache = getMapCache()
+	local assigned = 0
+	for _, tile in ipairs(cache.tiles) do
+		if assigned >= 6 then break end
+		if not isSea(tile) and tileColorHex(tile) == myHex then
+			local model = findTroopModelByColor(tile, myHex)
+			if model then
+				local armyName = getAttr(model, "army")
+				local belongs = false
+				if type(armyName) == "string" and armyName ~= "" then belongs = groups:FindFirstChild(armyName) ~= nil end
+				if not belongs then
+					for _, g in ipairs(groupList) do
+						if g.divisions < g.max then
+							if canCall("assign_" .. tile.Name, 10) then
+								fire(ArmyRemotes.AddTroopFromTileToArmy, tile, g.obj.Name)
+								g.divisions += 1; assigned += 1; markAction()
+							end
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function managerGenerals(country)
+	if not ArmyCommon or not ArmyCommon.generals then return end
+	local army = getChild(country, "Army")
+	if not army then return end
+	local pp = getAttr(country, "politicalPower", 0) or 0
+	local bought = jdec(getAttr(army, "boughtGenerals"), {})
+	if type(bought) ~= "table" then bought = {} end
+	local owned = {}
+	for _, name in ipairs(bought) do owned[name] = true end
+	local groups = getChild(army, "Armies")
+	local groupList = {}
+	if groups then
+		for _, g in ipairs(groups:GetChildren()) do if g:IsA("Folder") then groupList[#groupList + 1] = g end end
+	end
+	if #groupList == 0 then return end
+	local best, bestScore = nil, -math.huge
+	for _, general in ipairs(ArmyCommon.generals) do
+		local condition = general.unlockCondition
+		local eligible = true
+		if condition then
+			if condition.condition and condition.condition ~= "None" then eligible = false end
+			if condition.countries then
+				local found = false
+				for _, name in ipairs(condition.countries) do if name == country.Name then found = true; break end end
+				if not found then eligible = false end
+			end
+		end
+		if eligible and not owned[general.name] and pp >= (general.cost or 0) + 25 then
+			local score = 0
+			for _, value in pairs(general.buffs or {}) do score += value end
+			score = score * 100 - (general.cost or 0)
+			if score > bestScore then best, bestScore = general, score end
+		end
+	end
+	if best and canCall("unlockGeneral_" .. best.name, 12) then
+		local ok = invoke(ArmyRemotes.TryUnlockGeneral, best.name)
+		if ok then owned[best.name] = true; markAction() end
+	end
+	for _, group in ipairs(groupList) do
+		if not getAttr(group, "general") then
+			for name in pairs(owned) do
+				if canCall("setGeneral_" .. group.Name, 10) then invoke(ArmyRemotes.TrySetArmyGroupGeneral, group.Name, name); break end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Army movement — v4 single-controller AI
+--   War:      every division attacks an adjacent enemy tile/unit from ANY tile,
+--             otherwise takes one step along a BFS route to the nearest front.
+--   Pre-war:  while a war justification is being prepared, divisions march to
+--             the border of the future enemy and line up along it (spread
+--             evenly across border tiles), so the offensive starts instantly.
+--   Moving:   a division that is already on the move is re-routed the moment
+--             the plan changes (enemy appeared next to it, weaker target, the
+--             front moved) instead of waiting until it reaches the next tile.
+-- ============================================================================
+local READY_STATES = {
+	Idle = true, Ready = true, Defend = true, Defending = true, Guard = true, Guarding = true,
+	Stationary = true, Standby = true, Garrison = true, Holding = true, Hold = true,
+}
+local MOVING_STATES = { Moving = true, Marching = true, Traveling = true, Waiting = true }
+
+local function isReadyUnit(model)
+	if not model then return false end
+	local hp = getAttr(model, "health", nil)
+	if type(hp) == "number" and hp <= 0 then return false end
+	local state = getAttr(model, "state")
+	if state == nil then return false end
+	return READY_STATES[state] == true
+end
+
+local function isMovingUnit(model)
+	if not model then return false end
+	local hp = getAttr(model, "health", nil)
+	if type(hp) == "number" and hp <= 0 then return false end
+	local state = getAttr(model, "state")
+	return state ~= nil and MOVING_STATES[state] == true
+end
+
+local function isOwnModel(model, country, myHex)
+	if not model then return false end
+	local mc = getAttr(model, "country")
+	if type(mc) == "string" and mc ~= "" then return mc == country.Name end
+	local color = getAttr(model, "color")
+	return typeof(color) == "Color3" and color:ToHex() == myHex
+end
+
+local function isEnemyModel(model, enemySet)
+	if not model then return false end
+	local mc = getAttr(model, "country")
+	if type(mc) == "string" and mc ~= "" then return enemySet[mc] == true end
+	local color = getAttr(model, "color")
+	if typeof(color) == "Color3" then
+		local name = colorToCountry[color:ToHex()]
+		if name then return enemySet[name] == true end
+	end
+	return false
+end
+
+local function findEnemyModelOnTile(tile, enemySet)
+	if not tile then return nil end
+	for _, child in ipairs(tile:GetChildren()) do
+		if child:IsA("Model") and isEnemyModel(child, enemySet) then
+			return child
+		end
+	end
+	return nil
+end
+
+local function combatScore(model)
+	if not model then return 0 end
+	return (getAttr(model, "health", 0) or 0) * ((getAttr(model, "attack", 0) or 0) + (getAttr(model, "defense", 0) or 0))
+end
+
+-- Always attack an adjacent enemy; the score only picks the easiest target.
+local function attackScore(attackerModel, defenderModel, tile)
+	local urban = getAttr(tile, "terrain") == "urban"
+	if not defenderModel then
+		return urban and 1400 or 1200
+	end
+	local aScore = combatScore(attackerModel)
+	local dScore = combatScore(defenderModel)
+	local score = 600
+	if aScore > 0 and dScore > 0 then
+		score += math.clamp(aScore / dScore - 1, -0.8, 3) * 150
+	end
+	if urban then score += 60 end
+	return score
+end
+
+local MOVE_FORMATS = { "path", "step", "namesPath", "namesStep" }
+local moveFormatIndex = 1
+local moveFormatFails = 0
+local ORDER_COOLDOWN = 1.15
+local lastTileOrder = setmetatable({}, { __mode = "k" })
+local lastOrderTarget = setmetatable({}, { __mode = "k" })
+local pendingOrder = setmetatable({}, { __mode = "k" })
+local unitWarTarget = setmetatable({}, { __mode = "k" })
+local embarkGoal = setmetatable({}, { __mode = "k" })
+local defendGoal = setmetatable({}, { __mode = "k" })
+local lastEmbarkAssign = -1000
+
+local function sendMoveOrder(tile, target)
+	local fmt = MOVE_FORMATS[moveFormatIndex]
+	if fmt == "path" then
+		return fire(PlayerRemotes.MoveTroop, { tile, target }), fmt
+	elseif fmt == "step" then
+		return fire(PlayerRemotes.MoveTroop, { target }), fmt
+	elseif fmt == "namesPath" then
+		return fire(PlayerRemotes.MoveTroop, { tile.Name, target.Name }), fmt
+	end
+	return fire(PlayerRemotes.MoveTroop, { target.Name }), fmt
+end
+
+local function managerArmyMovement(country)
+	local enemies = enemyNames(country)
+	local atWar = #enemies > 0
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	BotStatus.reaction = ""
+
+	local stagingSet, stagingList = getStagingTargets(country)
+	if atWar then
+		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
+	else
+		if #stagingList == 0 then
+			BotStatus.staging = ""
+			return
+		end
+		BotStatus.staging = table.concat(stagingList, ", ")
+	end
+
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) ~= "Color3" then return end
+	local myHex = myColor:ToHex()
+	local cache = getMapCache()
+	local clock = os.clock()
+	local adjIdx = cache.adjIdx
+	local tileOf = cache.tileOfIdx
+	local landIdx = cache.landIdx
+	local nameToIdx = cache.nameToIdx
+	if not adjIdx or not tileOf or not landIdx or not nameToIdx then return end
+
+	-- 1. Passable land: own + allies + puppets + unowned + enemies (stepping into enemy land = attack)
+	local passable = { [myHex] = true }
+	local enemyObjs, allies, puppets = getDiplomacySets(country)
+	local function addColorOf(name, obj)
+		local target = (obj and obj.Value) or countryByName[name]
+		local c = target and getAttr(target, "color")
+		if typeof(c) == "Color3" then passable[c:ToHex()] = true end
+	end
+	for name, obj in pairs(allies) do addColorOf(name, obj) end
+	for name, obj in pairs(puppets) do addColorOf(name, obj) end
+	for _, c in ipairs(Countries:GetChildren()) do
+		if c:IsA("ObjectValue") and enemySet[c.Name] then
+			local col = getAttr(c, "color")
+			if typeof(col) == "Color3" then passable[col:ToHex()] = true end
+		end
+	end
+
+	-- 2. One pass over the land tiles: colour, passability, free tiles, our
+	-- divisions and the enemy model on each tile. Tiles are addressed by their
+	-- integer index in the map cache so every path search below only touches
+	-- plain arrays — no Instance hashing, no property reads per neighbour.
+	local hexOf, passArr, freeArr = {}, {}, {}
+	local ownUnits = {}
+	local enemyLand, enemyOfTile, enemyModelOn, enemyNameOn = {}, {}, {}, {}
+	local ownCount = {}
+	for _, i in ipairs(landIdx) do
+		local t = tileOf[i]
+		local hex = tileColorHex(t)
+		hexOf[i] = hex
+		local ok = passable[hex] == true
+		if not ok and hex ~= "" and colorToCountry[hex] == nil then
+			passable[hex] = true
+			ok = true
+		end
+		if ok then passArr[i] = true end
+		local free = true
+		local own = 0
+		for _, child in ipairs(t:GetChildren()) do
+			if child:IsA("Model") then
+				free = false
+				local mc = getAttr(child, "country")
+				local cc = getAttr(child, "color")
+				local chex = typeof(cc) == "Color3" and cc:ToHex() or ""
+				local cname = (type(mc) == "string" and mc ~= "") and mc or (colorToCountry[chex] or "")
+				if cname == country.Name or chex == myHex then
+					own += 1
+					ownUnits[#ownUnits + 1] = { id = i, tile = t, model = child, hp = getAttr(child, "health", 0) or 0, state = getAttr(child, "state") }
+				elseif enemySet[cname] then
+					if not enemyModelOn[i] then enemyModelOn[i] = child; enemyNameOn[i] = cname end
+				end
+			end
+		end
+		ownCount[i] = own
+		if ok and free then freeArr[i] = true end
+		if atWar then
+			local owner = colorToCountry[hex]
+			if owner and enemySet[owner] then
+				enemyLand[i] = true
+				enemyOfTile[i] = owner
+			elseif enemyModelOn[i] then
+				enemyLand[i] = true
+				enemyOfTile[i] = enemyNameOn[i]
+			end
+		end
+	end
+
+	-- Reaction: an enemy fleet with loaded transports next to our coast is
+	-- about to land. Rush the nearest healthy divisions to that beach tile.
+	local defendTiles = {}
+	if atWar and Config.AutoDefendCoast ~= false then
+		for _, seaTile in ipairs(cache.tiles) do
+			if cache.sea and cache.sea[seaTile] then
+				for _, model in ipairs(seaTile:GetChildren()) do
+					if model:IsA("Model") then
+						local fc = getAttr(model, "country")
+						if type(fc) == "string" and enemySet[fc] then
+							local ships = model:FindFirstChild("Ships")
+							local loaded = 0
+							if ships then
+								for _, ship in ipairs(ships:GetChildren()) do
+									if ship:IsA("ObjectValue") and (getAttr(ship, "divisionCapacity", 0) or 0) > 0 then
+										local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+										if type(ld) == "table" and #ld > 0 then loaded += 1 end
+									end
+								end
+							end
+							if loaded > 0 then
+								local sid = nameToIdx[seaTile.Name]
+								if sid then
+									for _, n in ipairs(adjIdx[sid]) do
+										if hexOf[n] == myHex then
+											local t = tileOf[n]
+											defendTiles[t.Name] = { tile = t, id = n }
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	for model, tileName in pairs(defendGoal) do
+		if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 or not defendTiles[tileName] then defendGoal[model] = nil end
+	end
+	if next(defendTiles) ~= nil then
+		local threats = {}
+		for _, d in pairs(defendTiles) do threats[#threats + 1] = d end
+		table.sort(threats, function(a, b) return a.tile.Name < b.tile.Name end)
+		for _, d in ipairs(threats) do
+			local tileName = d.tile.Name
+			local assigned = 0
+			for _, u in ipairs(ownUnits) do
+				if defendGoal[u.model] == tileName then assigned += 1 end
+			end
+			if assigned < 2 then
+				local candidates = {}
+				for _, u in ipairs(ownUnits) do
+					if not defendGoal[u.model] and not embarkGoal[u.model] and u.hp > 35 then
+						local dist = (u.tile.Position - d.tile.Position).Magnitude
+						if dist < 90 then candidates[#candidates + 1] = { u = u, d = dist } end
+					end
+				end
+				table.sort(candidates, function(a, b) return a.d < b.d end)
+				for _, c in ipairs(candidates) do
+					if assigned >= 2 then break end
+					defendGoal[c.u.model] = tileName
+					assigned += 1
+				end
+			end
+			if assigned > 0 then BotStatus.reaction = "coast:" .. tileName .. "x" .. tostring(assigned) end
+		end
+	end
+
+	-- Naval embark: when at war with a coastal enemy, send a few healthy
+	-- divisions to a port that has free transport capacity. They march to the
+	-- port tile and hold it until the navy loads them on ships and sails.
+	local embarkPorts = {}
+	local portNames = {}
+	BotStatus.embark = ""
+	if atWar then
+		local hasCoastalEnemy = false
+		for _, i in ipairs(landIdx) do
+			if enemyLand[i] then
+				for _, n in ipairs(adjIdx[i]) do
+					if cache.sea and cache.sea[tileOf[n]] then hasCoastalEnemy = true; break end
+				end
+				if hasCoastalEnemy then break end
+			end
+		end
+		if hasCoastalEnemy then
+			local cities = getChild(country, "Cities")
+			if cities then
+				for _, city in ipairs(cities:GetChildren()) do
+					if getAttr(city, "isPort") == true then
+						local port = city:FindFirstChild("Port")
+						local docked = port and port:FindFirstChild("DockedShips")
+						if docked then
+							local freeCap, totalCap = 0, 0
+							for _, ship in ipairs(docked:GetChildren()) do
+								if ship:IsA("ObjectValue") then
+									local cap = getAttr(ship, "divisionCapacity", 0) or 0
+									if cap > 0 then
+										local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+										if type(ld) ~= "table" then ld = {} end
+										totalCap += cap
+										if #ld < cap then freeCap += (cap - #ld) end
+									end
+								end
+							end
+							local tileName = getAttr(city, "tileName")
+							local pid = tileName and nameToIdx[tostring(tileName)]
+							if pid and totalCap > 0 then
+								embarkPorts[#embarkPorts + 1] = { id = pid, name = tostring(tileName), freeCap = freeCap, totalCap = totalCap }
+								portNames[tostring(tileName)] = true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	for model, portName in pairs(embarkGoal) do
+		if not model.Parent or (getAttr(model, "health", 100) or 100) <= 0 or not portNames[portName] then embarkGoal[model] = nil end
+	end
+	if atWar and #embarkPorts > 0 then
+		local bestPort = nil
+		for _, p in ipairs(embarkPorts) do
+			if p.freeCap > 0 and (not bestPort or p.freeCap > bestPort.freeCap) then bestPort = p end
+		end
+		if bestPort then
+			local assigned = 0
+			for _, u in ipairs(ownUnits) do
+				if embarkGoal[u.model] == bestPort.name then assigned += 1 end
+			end
+			local want = math.min(bestPort.freeCap, math.max(0, math.floor((#ownUnits - 8) / 3)), 4)
+			if assigned < want and clock - lastEmbarkAssign >= 1.5 then
+				lastEmbarkAssign = clock
+				local portPos = tileOf[bestPort.id].Position
+				local candidates = {}
+				for _, u in ipairs(ownUnits) do
+					if not embarkGoal[u.model] and u.hp > 55 and (u.state == "Idle" or u.state == "Moving") then
+						candidates[#candidates + 1] = u
+					end
+				end
+				table.sort(candidates, function(a, b)
+					return (a.tile.Position - portPos).Magnitude < (b.tile.Position - portPos).Magnitude
+				end)
+				for _, u in ipairs(candidates) do
+					if assigned >= want then break end
+					embarkGoal[u.model] = bestPort.name
+					assigned += 1
+				end
+			end
+			if assigned > 0 then BotStatus.embark = tostring(assigned) .. "->" .. bestPort.name end
+		end
+	end
+
+	local attackOptions, stagingBorder = {}, {}
+	local dist, queue = {}, {}
+	local freeDist, freeQueue = {}, {}
+
+	local function bfs(outDist, outQueue, through)
+		local head = 1
+		while head <= #outQueue do
+			local cur = outQueue[head]; head += 1
+			local d = outDist[cur] + 1
+			for _, n in ipairs(adjIdx[cur]) do
+				if through[n] and outDist[n] == nil then
+					outDist[n] = d
+					outQueue[#outQueue + 1] = n
+				end
+			end
+		end
+	end
+
+	local enemyFields = {}
+	local enemyList = {}
+
+	if atWar then
+		-- 3a. Attack positions: passable tiles next to enemy land. The same pass
+		-- seeds every enemy front (one pass for all enemies, not one per enemy).
+		local seeds = {}
+		for _, i in ipairs(landIdx) do
+			local opts = nil
+			for _, n in ipairs(adjIdx[i]) do
+				if enemyLand[n] then
+					opts = opts or {}
+					opts[#opts + 1] = n
+				end
+			end
+			if opts then
+				attackOptions[i] = opts
+				if passArr[i] then
+					for _, n in ipairs(opts) do
+						local nm = enemyOfTile[n]
+						if nm then
+							local set = seeds[nm]
+							if not set then set = {}; seeds[nm] = set end
+							set[i] = true
+						end
+					end
+					dist[i] = 0
+					queue[#queue + 1] = i
+					if freeArr[i] then
+						freeDist[i] = 0
+						freeQueue[#freeQueue + 1] = i
+					end
+				end
+			end
+		end
+		bfs(dist, queue, passArr)
+		bfs(freeDist, freeQueue, freeArr)
+
+		-- War allocation: every land-reachable enemy gets a share of the army
+		-- proportional to its strength (divisions, factories, territory). Each
+		-- enemy has its own distance field so its divisions march to its front.
+		local enemyPower, powerSum = {}, 0
+		for _, name in ipairs(enemies) do
+			local seedSet = seeds[name]
+			if seedSet then
+				enemyList[#enemyList + 1] = name
+				local obj = (enemyObjs[name] and enemyObjs[name].Value) or countryByName[name]
+				local pw = math.max(1, countryPower(obj))
+				enemyPower[name] = pw
+				powerSum += pw
+				if #enemyList > 1 then
+					local eDist, eFree, q, fq = {}, {}, {}, {}
+					for seed in pairs(seedSet) do
+						eDist[seed] = 0
+						q[#q + 1] = seed
+						if freeArr[seed] then eFree[seed] = 0; fq[#fq + 1] = seed end
+					end
+					bfs(eDist, q, passArr)
+					bfs(eFree, fq, freeArr)
+					enemyFields[name] = { dist = eDist, freeDist = eFree }
+				end
+			end
+		end
+		if #enemyList == 1 then
+			enemyFields[enemyList[1]] = { dist = dist, freeDist = freeDist }
+		end
+		if #enemyList > 0 then
+			local total = #ownUnits
+			local quota = {}
+			for _, name in ipairs(enemyList) do quota[name] = 0 end
+			if total > 0 then
+				local remain = total
+				for _, name in ipairs(enemyList) do
+					if remain > 0 then quota[name] = 1; remain -= 1 end
+				end
+				if remain > 0 and powerSum > 0 then
+					local given = 0
+					for idx, name in ipairs(enemyList) do
+						local extra
+						if idx == #enemyList then
+							extra = remain - given
+						else
+							extra = math.floor(remain * enemyPower[name] / powerSum + 0.5)
+							extra = math.min(extra, remain - given)
+						end
+						if extra > 0 then quota[name] += extra; given += extra end
+					end
+				end
+			end
+			local prevAssign = {}
+			for _, u in ipairs(ownUnits) do prevAssign[u.model] = unitWarTarget[u.model] end
+			table.clear(unitWarTarget)
+			local counts = {}
+			for _, name in ipairs(enemyList) do counts[name] = 0 end
+			local function fieldDist(name, tileId)
+				local f = enemyFields[name]
+				if f then
+					local d = f.freeDist[tileId]
+					if d == nil then d = f.dist[tileId] end
+					if d == nil then return 1e9 end
+					return d
+				end
+				local d = freeDist[tileId]
+				if d == nil then d = dist[tileId] end
+				if d == nil then return 1e9 end
+				return d
+			end
+			local assign = {}
+			for _, u in ipairs(ownUnits) do
+				local prev = prevAssign[u.model]
+				if prev and counts[prev] ~= nil and counts[prev] < quota[prev] then
+					assign[u.model] = prev
+					counts[prev] += 1
+				end
+			end
+			for _, u in ipairs(ownUnits) do
+				if not assign[u.model] then
+					local bestName, bestD = nil, nil
+					for _, name in ipairs(enemyList) do
+						if counts[name] < quota[name] then
+							local d = fieldDist(name, u.id)
+							if bestD == nil or d < bestD then bestD = d; bestName = name end
+						end
+					end
+					if not bestName then
+						for _, name in ipairs(enemyList) do
+							local d = fieldDist(name, u.id)
+							if bestD == nil or d < bestD then bestD = d; bestName = name end
+						end
+					end
+					if bestName then
+						assign[u.model] = bestName
+						counts[bestName] += 1
+					end
+				end
+			end
+			for m, name in pairs(assign) do unitWarTarget[m] = name end
+			local plan = {}
+			for _, name in ipairs(enemyList) do plan[#plan + 1] = name .. ":" .. tostring(counts[name] or 0) end
+			BotStatus.warPlan = table.concat(plan, ",")
+		end
+	else
+		-- 3b. Peace + active justification: line up along the border of the future enemy
+		local stagingLand = {}
+		for _, i in ipairs(landIdx) do
+			local owner = colorToCountry[hexOf[i]]
+			if owner and stagingSet[owner] then stagingLand[i] = true end
+		end
+		local borderList, borderOwn = {}, {}
+		local totalOwn = 0
+		for _, i in ipairs(landIdx) do
+			local own = ownCount[i] or 0
+			if own > 0 then totalOwn += own end
+			if hexOf[i] == myHex then
+				for _, n in ipairs(adjIdx[i]) do
+					if stagingLand[n] then
+						stagingBorder[i] = true
+						borderList[#borderList + 1] = i
+						borderOwn[i] = own
+						break
+					end
+				end
+			end
+		end
+		if #borderList == 0 then
+			BotStatus.staging = ""
+			return
+		end
+		local cap = math.max(1, math.ceil(math.max(1, totalOwn) / #borderList))
+		local function markGoal(i)
+			dist[i] = 0
+			queue[#queue + 1] = i
+			if freeArr[i] then
+				freeDist[i] = 0
+				freeQueue[#freeQueue + 1] = i
+			end
+		end
+		for _, i in ipairs(borderList) do
+			if borderOwn[i] < cap then markGoal(i) end
+		end
+		if #queue == 0 then
+			for _, i in ipairs(borderList) do markGoal(i) end
+		end
+		bfs(dist, queue, passArr)
+		bfs(freeDist, freeQueue, freeArr)
+	end
+	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
+
+	-- Distance field toward our ports for the divisions assigned to embark.
+	local portDist, portFree = nil, nil
+	if next(embarkGoal) ~= nil and #embarkPorts > 0 then
+		portDist, portFree = {}, {}
+		local pq, pfq = {}, {}
+		for _, p in ipairs(embarkPorts) do
+			if portDist[p.id] == nil then
+				portDist[p.id] = 0
+				pq[#pq + 1] = p.id
+				if freeArr[p.id] then portFree[p.id] = 0; pfq[#pfq + 1] = p.id end
+			end
+		end
+		bfs(portDist, pq, passArr)
+		bfs(portFree, pfq, freeArr)
+	end
+
+	-- Distance field toward the coast tiles threatened by enemy landings.
+	local defendDist, defendFree = nil, nil
+	if next(defendGoal) ~= nil and next(defendTiles) ~= nil then
+		defendDist, defendFree = {}, {}
+		local dq, dfq = {}, {}
+		for _, d in pairs(defendTiles) do
+			if defendDist[d.id] == nil then
+				defendDist[d.id] = 0
+				dq[#dq + 1] = d.id
+				if freeArr[d.id] then defendFree[d.id] = 0; dfq[#dfq + 1] = d.id end
+			end
+		end
+		bfs(defendDist, dq, passArr)
+		bfs(defendFree, dfq, freeArr)
+	end
+
+	-- 4. Reservation: moving units keep their target tile, every new order
+	-- reserves its own, so two divisions never pick the same tile.
+	local claimed = {}
+	for _, u in ipairs(ownUnits) do
+		if not isReadyUnit(u.model) then
+			local tt = getAttr(u.model, "targetTile")
+			if tt ~= nil then
+				local tid = nameToIdx[tostring(tt)]
+				if tid then claimed[tid] = (claimed[tid] or 0) + 1 end
+			end
+		end
+	end
+
+	-- 5. Flanking: a defender splits its damage between every attacker, so a
+	-- tile held by an enemy unit is only attacked when enough healthy neighbours
+	-- can hit it together — a lone attacker retreats at 20 health and the
+	-- defender heals back to full.
+	local attackPower = {}
+	if atWar then
+		for _, u in ipairs(ownUnits) do
+			if u.hp > 20.5 and u.state ~= "Attacking" and u.state ~= "Defending" then
+				for _, n in ipairs(adjIdx[u.id]) do
+					if enemyLand[n] and enemyModelOn[n] then
+						local entry = attackPower[n]
+						if not entry then entry = { count = 0, power = 0 }; attackPower[n] = entry end
+						entry.count += 1
+						entry.power += (u.hp - 20)
+					end
+				end
+			end
+		end
+	end
+
+	local function stepToField(i, fDist, gDist, targetId)
+		if i == targetId then return nil end
+		local best, bestKey = nil, nil
+		for _, n in ipairs(adjIdx[i]) do
+			if freeArr[n] and not claimed[n] then
+				local key = nil
+				if fDist and fDist[n] ~= nil then
+					key = fDist[n]
+				elseif gDist and gDist[n] ~= nil and (gDist[i] == nil or gDist[n] < gDist[i]) then
+					key = 1000000 + gDist[n]
+				end
+				if key ~= nil and (bestKey == nil or key < bestKey) then
+					bestKey = key
+					best = n
+				end
+			end
+		end
+		return best
+	end
+
+	local function pickTarget(i, unit)
+		local defendName = defendGoal[unit]
+		if defendName then
+			local did = nameToIdx[defendName]
+			if did then
+				if i == did then return nil end
+				local step = stepToField(i, defendFree, defendDist, did)
+				if step then return step end
+				return nil
+			end
+		end
+		local portName = embarkGoal[unit]
+		if portName then
+			local pid = nameToIdx[portName]
+			if pid then
+				if i == pid then return nil end
+				return stepToField(i, portFree, portDist, pid)
+			end
+		end
+		local opts = attackOptions[i]
+		if opts then
+			-- Empty enemy tiles are captured by walking in. A tile held by an
+			-- enemy unit is attacked by ordering the move onto it (the unit turns
+			-- Attacking); a division at 20 health or less has retreated and
+			-- cannot attack.
+			local unitHp = getAttr(unit, "health", 100) or 100
+			local canFight = unitHp > 20.5
+			local bestScore, best = -math.huge, nil
+			local myEnemy = unitWarTarget[unit]
+			local function consider(n)
+				local defender = enemyModelOn[n]
+				local valid = false
+				if defender then
+					if canFight then
+						local entry = attackPower[n]
+						local count = entry and entry.count or 0
+						local power = entry and entry.power or 0
+						local already = tonumber(getAttr(defender, "attackerCount", 0)) or 0
+						local defHp = tonumber(getAttr(defender, "health", 100)) or 100
+						-- Each attacker needs enough health (above the 20 retreat line)
+						-- to outlast the defender: the defender splits its damage between
+						-- all attackers, so more flankers need less health each.
+						local need = (defHp - 10) * 2.1 / math.max(1, count)
+						valid = power >= need or (already >= 1 and power >= 30)
+					end
+				else
+					valid = not claimed[n]
+				end
+				if valid then
+					local score = attackScore(unit, defender, tileOf[n])
+					if score > bestScore then bestScore = score; best = n end
+				end
+			end
+			if myEnemy then
+				for _, n in ipairs(opts) do
+					if enemyOfTile[n] == myEnemy then consider(n) end
+				end
+			end
+			if best == nil then
+				for _, n in ipairs(opts) do
+					if enemyOfTile[n] ~= myEnemy then consider(n) end
+				end
+			end
+			return best
+		end
+		if stagingBorder[i] then return nil end
+		local myEnemy = unitWarTarget[unit]
+		local field = myEnemy and enemyFields[myEnemy] or nil
+		local function stepToward(fDist, gDist)
+			local best, bestKey = nil, nil
+			for _, n in ipairs(adjIdx[i]) do
+				if freeArr[n] and not claimed[n] then
+					local key = nil
+					if fDist[n] ~= nil then
+						key = fDist[n]
+					elseif gDist[n] ~= nil and (gDist[i] == nil or gDist[n] < gDist[i]) then
+						key = 1000000 + gDist[n]
+					end
+					if key ~= nil and (bestKey == nil or key < bestKey) then
+						bestKey = key
+						best = n
+					end
+				end
+			end
+			return best
+		end
+		local step = nil
+		if field then step = stepToward(field.freeDist, field.dist) end
+		if not step then step = stepToward(freeDist, dist) end
+		return step
+	end
+
+	-- 6. Orders: one per tile. Ready divisions obey immediately; moving divisions
+	--    are re-routed only when the chosen target changed.
+	local anyBusy = false
+	for _, u in ipairs(ownUnits) do
+		if u.state ~= nil and not READY_STATES[u.state] then anyBusy = true; break end
+	end
+
+	local readyByTile, movingByTile, orderIds, seenTile = {}, {}, {}, {}
+	for _, u in ipairs(ownUnits) do
+		if isReadyUnit(u.model) then
+			if not readyByTile[u.id] then readyByTile[u.id] = u.model end
+		elseif isMovingUnit(u.model) then
+			if not movingByTile[u.id] then movingByTile[u.id] = u.model end
+		end
+	end
+	for _, u in ipairs(ownUnits) do
+		if not seenTile[u.id] and (readyByTile[u.id] or movingByTile[u.id]) then
+			seenTile[u.id] = true
+			orderIds[#orderIds + 1] = u.id
+		end
+	end
+
+	local actions = 0
+	local maxActions = 48
+	for _, i in ipairs(orderIds) do
+		if actions >= maxActions then break end
+		local tile = tileOf[i]
+		local readyUnit, movingUnit = readyByTile[i], movingByTile[i]
+		local unit = readyUnit or movingUnit
+		if not unit then
+			pendingOrder[tile] = nil
+		elseif not readyUnit and stagingBorder[i] then
+			pendingOrder[tile] = nil
+		else
+			local last = lastTileOrder[tile]
+			if not last or (clock - last) >= ORDER_COOLDOWN then
+				if readyUnit then
+					local pend = pendingOrder[tile]
+					if pend then
+						local stillIdle = pend.model and pend.model.Parent == tile and isReadyUnit(pend.model)
+						if stillIdle then
+							if not anyBusy and pend.fmt == MOVE_FORMATS[moveFormatIndex] then
+								moveFormatFails += 1
+								if moveFormatFails >= 2 then
+									moveFormatFails = 0
+									if moveFormatIndex >= #MOVE_FORMATS then
+										moveFormatIndex = 1
+										if not moveFallback then
+											moveFallback = true
+											BotStatus.note = "group AI fallback"
+										end
+									else
+										moveFormatIndex += 1
+										BotStatus.note = "MoveTroop: " .. MOVE_FORMATS[moveFormatIndex]
+									end
+								end
+							else
+								moveFormatFails = 0
+							end
+						end
+						pendingOrder[tile] = nil
+					end
+				end
+
+				local ownClaim = nil
+				if not readyUnit then
+					local tt = getAttr(unit, "targetTile")
+					if tt ~= nil then
+						ownClaim = nameToIdx[tostring(tt)]
+						if ownClaim and claimed[ownClaim] then claimed[ownClaim] -= 1 end
+					end
+				end
+
+				local target = pickTarget(i, unit)
+				-- A moving division keeps its current move while that move still
+				-- heads toward its goal; re-ordering it every tick (because a
+				-- neighbour got occupied) would reset its progress forever.
+				local keepMove = false
+				if not readyUnit then
+					local tt = getAttr(unit, "targetTile")
+					local tid = tt ~= nil and nameToIdx[tostring(tt)] or nil
+					if tid then
+						local defendName = defendGoal[unit]
+						local portName = embarkGoal[unit]
+						if defendName then
+							local did = nameToIdx[defendName]
+							if tid == did then
+								keepMove = true
+							elseif defendDist then
+								local dCur, dTgt = defendDist[i], defendDist[tid]
+								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
+							end
+						elseif portName then
+							local pid = nameToIdx[portName]
+							if tid == pid then
+								keepMove = true
+							elseif portDist then
+								local dCur, dTgt = portDist[i], portDist[tid]
+								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
+							end
+						elseif enemyLand[tid] then
+							keepMove = true
+						else
+							local myEnemy = unitWarTarget[unit]
+							local field = myEnemy and enemyFields[myEnemy] or nil
+							local fD = field and field.freeDist or freeDist
+							local dCur, dTgt = fD[i], fD[tid]
+							if dTgt ~= nil and (dCur == nil or dTgt < dCur) then
+								keepMove = true
+							elseif dist[tid] ~= nil and (dist[i] == nil or dist[tid] < dist[i]) then
+								keepMove = true
+							end
+						end
+					end
+				end
+				local shouldSend = target ~= nil and not keepMove
+				if not readyUnit and target == lastOrderTarget[tile] then shouldSend = false end
+
+				if shouldSend then
+					local _, fmt = sendMoveOrder(tile, tileOf[target])
+					lastTileOrder[tile] = clock
+					lastOrderTarget[tile] = target
+					if readyUnit then
+						pendingOrder[tile] = { model = readyUnit, target = target, fmt = fmt }
+					end
+					actions += 1
+					markAction()
+				end
+				if shouldSend and target ~= nil then
+					claimed[target] = (claimed[target] or 0) + 1
+				elseif ownClaim then
+					claimed[ownClaim] = (claimed[ownClaim] or 0) + 1
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Navy
+-- ============================================================================
+local function shipRole(shipType)
+	if not shipType then return "Other" end
+	if string.find(shipType, "Transport") then return "Transport" end
+	if string.find(shipType, "Destroyer") then return "Destroyer" end
+	if string.find(shipType, "Submarine") then return "Submarine" end
+	if string.find(shipType, "Battleship") then return "Battleship" end
+	if string.find(shipType, "Carrier") then return "Carrier" end
+	return "Other"
+end
+
+local function bestShipType(country, role)
+	local techs = getChild(country, "Techs")
+	if not techs then return nil end
+	local options = {
+		Transport = { "Transport Ship II", "Transport Ship I" },
+		Destroyer = { "Destroyer II", "Destroyer I" },
+		Submarine = { "Nuclear Submarine", "Submarine II", "Submarine I" },
+		Battleship = { "Battleship II", "Battleship I" },
+		Carrier = { "Aircraft Carrier I" },
+	}
+	for _, name in ipairs(options[role] or {}) do
+		local tech = techs:FindFirstChild(name)
+		if tech and getAttr(tech, "progress", 0) == 1 then return name, tech end
+	end
+	return nil
+end
+
+local function managerNavy(country)
+	if Config.NavyShare <= 0 then return end
+	local navy = getChild(country, "Navy")
+	local cities = getChild(country, "Cities")
+	local techs = getChild(country, "Techs")
+	if not navy or not cities or not techs then return end
+	local money = getAttr(country, "money", 0) or 0
+	local wish = getResearchWish(country, 20000)
+	local ports = {}
+	for _, city in ipairs(cities:GetChildren()) do
+		if getAttr(city, "isPort") == true and city:FindFirstChild("Port") then ports[#ports + 1] = city end
+	end
+	if #ports == 0 then return end
+	local roleCounts = {}
+	local function addRole(shipType) local role = shipRole(shipType); roleCounts[role] = (roleCounts[role] or 0) + 1 end
+	for _, city in ipairs(ports) do
+		local port = city:FindFirstChild("Port")
+		if port then
+			for _, folderName in ipairs({ "DockedShips", "BuildQueue" }) do
+				local folder = port:FindFirstChild(folderName)
+				if folder then for _, ship in ipairs(folder:GetChildren()) do if ship:IsA("ObjectValue") then addRole(getAttr(ship, "shipType")) end end end
+			end
+		end
+	end
+	local fleetsFolder = getChild(navy, "Fleets")
+	if fleetsFolder then
+		for _, fleetObj in ipairs(fleetsFolder:GetChildren()) do
+			local fleet = fleetObj:IsA("ObjectValue") and fleetObj.Value or nil
+			local ships = fleet and fleet:FindFirstChild("Ships")
+			if ships then for _, ship in ipairs(ships:GetChildren()) do addRole(getAttr(ship, "shipType")) end end
+		end
+	end
+	local maxShipyard = getAttr(techs, "maxShipyardLevel", 6) or 6
+	local shipyardPrice = getAttr(techs, "shipyardPrice", 0) or 0
+	local shipyardMult = getAttr(techs, "shipyardPriceMultiplier", 0) or 0
+	for _, city in ipairs(ports) do
+		local port = city:FindFirstChild("Port")
+		local level = port and (getAttr(port, "level", 0) or 0) or 99
+		if level < maxShipyard then
+			local cost = (1 + shipyardMult * level) * shipyardPrice
+			if money >= cost + 15000 + wish and canCall("shipyardUpgrade_" .. city.Name, 8) then
+				local ok = invoke(EconomyRemotes.TryUpgradeShipyard, city)
+				if ok then markAction() end
+			end
+		end
+	end
+	local atWar = #enemyNames(country) > 0
+	local navyMult = 0.5 + Config.NavyShare / 100
+	local roleOrder = { "Transport", "Destroyer", "Submarine", "Battleship", "Carrier" }
+	local baseCaps = atWar
+		and { Transport = 8, Destroyer = 10, Submarine = 5, Battleship = 5, Carrier = 1 }
+		or { Transport = 5, Destroyer = 6, Submarine = 3, Battleship = 2, Carrier = 1 }
+	for _, role in ipairs(roleOrder) do
+		local cap = math.floor((baseCaps[role] or 0) * navyMult + 0.5)
+		local have = roleCounts[role] or 0
+		if have < cap then
+			local shipType, tech = bestShipType(country, role)
+			if shipType and tech then
+				local price = tech:GetAttribute("unitPrice") or tech:GetAttribute("price") or 0
+				if NavyCommon and NavyCommon.GetShipPrice then
+					local ok, p = pcall(NavyCommon.GetShipPrice, tech, navy)
+					if ok and type(p) == "number" then price = p end
+				end
+				local reserve = math.max(4000, Config.ReserveMoney * 0.2) + getResearchWish(country, 4000)
+				if money >= price + reserve then
+					if canCall("shipBuy", 3) then
+						for _, city in ipairs(ports) do
+							local cport = city:FindFirstChild("Port")
+							local buildQueue = cport and cport:FindFirstChild("BuildQueue")
+							if buildQueue and #buildQueue:GetChildren() < 2 then
+								local ok = invoke(EconomyRemotes.TryPurchaseShip, city.Name, shipType)
+								if ok then markAction(); break end
+							end
+						end
+					end
+					break
+				end
+			end
+		end
+	end
+	local map = getMapCache().map
+	local ownHex = getAttr(country, "color") and getAttr(country, "color"):ToHex() or ""
+	for _, city in ipairs(ports) do
+		local port = city:FindFirstChild("Port")
+		if port then
+		local cityTileName = getAttr(city, "tileName")
+		local cityTile = map and cityTileName and map:FindFirstChild(cityTileName)
+		local cityTroops = 0
+		if cityTile then
+			for _, ch in ipairs(cityTile:GetChildren()) do
+				if ch:IsA("Model") then
+					local c = getAttr(ch, "color")
+					if typeof(c) == "Color3" and c:ToHex() == ownHex then cityTroops += 1 end
+				end
+			end
+		end
+		local docked = port:FindFirstChild("DockedShips")
+		if docked then
+			local loadsLeft = cityTroops
+			for _, ship in ipairs(docked:GetChildren()) do
+				if ship:IsA("ObjectValue") then
+					local capacity = getAttr(ship, "divisionCapacity", 0) or 0
+					local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+					if type(loaded) ~= "table" then loaded = {} end
+					if capacity > 0 and #loaded < capacity and atWar and loadsLeft > 0 then
+						if canCall("loadShip_" .. ship.Name, 8) then
+							fire(PortRemotes.LoadDivisionOnShip, ship)
+							markAction()
+							loadsLeft -= 1
+						end
+					end
+				end
+			end
+			if atWar and canCall("exitFleet_" .. city.Name, 18) then
+				local ships = {}
+				local transports = 0
+				local warships = 0
+				for _, ship in ipairs(docked:GetChildren()) do
+					if ship:IsA("ObjectValue") then
+						local role = shipRole(getAttr(ship, "shipType"))
+						local capacity = getAttr(ship, "divisionCapacity", 0) or 0
+						local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+						if type(loaded) ~= "table" then loaded = {} end
+						if capacity > 0 and #loaded > 0 and transports < 2 then ships[#ships + 1] = ship; transports += 1
+						elseif role ~= "Transport" and #ships < 6 then ships[#ships + 1] = ship; warships += 1 end
+					end
+				end
+				if #ships >= 1 and (transports >= 1 or warships >= 2) then
+					local ok = invoke(PortRemotes.TryExitPortWithFleet, city, ships)
+					if ok then markAction() end
+				end
+			end
+		end
+		end
+	end
+end
+
+-- ============================================================================
+-- Fleets
+-- ============================================================================
+local lastFleetOrder = setmetatable({}, { __mode = "k" })
+local function getOwnFleets(country)
+	local result = {}
+	local cache = getMapCache()
+	for _, tile in ipairs(cache.tiles) do
+		if isSea(tile) then
+			for _, model in ipairs(tile:GetChildren()) do
+				if model:IsA("Model") and getAttr(model, "country") == country.Name then
+					result[#result + 1] = { tile = tile, fleet = model }
+				end
+			end
+		end
+	end
+	return result
+end
+
+local function fleetHasLoadedTransport(fleet)
+	local ships = fleet and fleet:FindFirstChild("Ships")
+	if not ships then return false end
+	for _, ship in ipairs(ships:GetChildren()) do
+		if ship:IsA("ObjectValue") then
+			local capacity = getAttr(ship, "divisionCapacity", 0) or 0
+			local loaded = jdec(getAttr(ship, "loadedDivisions"), {})
+			if capacity > 0 and type(loaded) == "table" and #loaded > 0 then return true end
+		end
+	end
+	return false
+end
+
+local function fleetPower(fleet)
+	local ships = fleet and fleet:FindFirstChild("Ships")
+	if not ships then return 0, 0, 0 end
+	local power, warships, loaded = 0, 0, 0
+	for _, ship in ipairs(ships:GetChildren()) do
+		if ship:IsA("ObjectValue") then
+			local atk = tonumber(getAttr(ship, "attack", 0)) or 0
+			local hp = tonumber(getAttr(ship, "health", 0)) or 0
+			local maxHp = tonumber(getAttr(ship, "maxHealth", hp)) or hp
+			local role = shipRole(getAttr(ship, "shipType"))
+			if role ~= "Transport" then warships += 1 end
+			local cap = getAttr(ship, "divisionCapacity", 0) or 0
+			if cap > 0 then
+				local ld = jdec(getAttr(ship, "loadedDivisions"), {})
+				if type(ld) == "table" and #ld > 0 then loaded += 1 end
+			end
+			power += atk * 6 + math.max(hp, maxHp * 0.5)
+		end
+	end
+	return power, warships, loaded
+end
+
+local function managerFleets(country)
+	if Config.NavyShare < 10 then return end
+	local enemies = enemyNames(country)
+	if #enemies == 0 then return end
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local allowed = getAllowedColors(country)
+	local cache = getMapCache()
+	local fleets = getOwnFleets(country)
+	if #fleets == 0 then return end
+	local landingTargets = {}
+	local seaTargets = {}
+	local enemyFleets = {}
+	for _, tile in ipairs(cache.tiles) do
+		if isSea(tile) then
+			for _, model in ipairs(tile:GetChildren()) do
+				if model:IsA("Model") then
+					local fc = getAttr(model, "country")
+					if type(fc) == "string" and enemySet[fc] then
+						local power = fleetPower(model)
+						enemyFleets[#enemyFleets + 1] = { tile = tile, model = model, power = power }
+					end
+				end
+			end
+		else
+			local owner = tileCountryName(tile)
+			if owner and enemySet[owner] then
+				local coastal = false
+				for _, n in ipairs(cache.adj[tile] or {}) do
+					if isSea(n) then coastal = true; seaTargets[n] = true end
+				end
+				if coastal then landingTargets[#landingTargets + 1] = tile end
+			end
+		end
+	end
+	local seaTargetList = {}
+	for seaTile in pairs(seaTargets) do seaTargetList[#seaTargetList + 1] = seaTile end
+	if #landingTargets == 0 and #enemyFleets == 0 then return end
+	local function landingScore(tile)
+		local score = 0
+		if getAttr(tile, "terrain") == "urban" then score += 120 end
+		local model = findEnemyModelOnTile(tile, enemySet)
+		if model then score -= combatScore(model) * 0.02 + 40 else score += 60 end
+		return score
+	end
+	local clock = os.clock()
+	for _, entry in ipairs(fleets) do
+		local fleet = entry.fleet
+		local currentTile = entry.tile
+		local last = lastFleetOrder[fleet]
+		local fleetState = getAttr(fleet, "state")
+		local currentTargetAttr = getAttr(fleet, "targetTile")
+		local cooldown = (fleetState == "Moving") and 40 or 8
+		if not last or (clock - last.t) > cooldown then
+			local power, warships, loaded = fleetPower(fleet)
+			local targetTile = nil
+			local path = nil
+			if loaded > 0 then
+				-- Loaded transports: amphibious landing on an enemy coast first.
+				local candidates = {}
+				for _, tile in ipairs(landingTargets) do candidates[#candidates + 1] = tile end
+				table.sort(candidates, function(a, b)
+					local sa, sb = landingScore(a), landingScore(b)
+					if sa ~= sb then return sa > sb end
+					return (a.Position - currentTile.Position).Magnitude < (b.Position - currentTile.Position).Magnitude
+				end)
+				local tries = 0
+				for _, tile in ipairs(candidates) do
+					tries += 1
+					if tries > 25 then break end
+					local p = findNavalPath(currentTile, tile, allowed)
+					if p and #p >= 2 and #p < 100 then path = p; targetTile = tile; break end
+				end
+				if not path then
+					local best, bestDist = nil, math.huge
+					for _, seaTile in ipairs(seaTargetList) do
+						local dist = (seaTile.Position - currentTile.Position).Magnitude
+						if dist < bestDist then best, bestDist = seaTile, dist end
+					end
+					if best and best ~= currentTile then
+						local p = findNavalPath(currentTile, best, allowed)
+						if p and #p >= 2 and #p < 100 then path = p; targetTile = best end
+					end
+				end
+			elseif warships > 0 and #enemyFleets > 0 and Config.AutoHuntFleets ~= false then
+				-- Warships hunt enemy fleets: sail to the nearest enemy fleet we
+				-- can beat; the game starts the naval battle when fleets share a tile.
+				local candidates = {}
+				for _, ef in ipairs(enemyFleets) do
+					if ef.tile ~= currentTile and power >= ef.power * 1.15 then candidates[#candidates + 1] = ef end
+				end
+				table.sort(candidates, function(a, b)
+					return (a.tile.Position - currentTile.Position).Magnitude < (b.tile.Position - currentTile.Position).Magnitude
+				end)
+				local tries = 0
+				for _, ef in ipairs(candidates) do
+					tries += 1
+					if tries > 6 then break end
+					local p = findNavalPath(currentTile, ef.tile, allowed)
+					if p and #p >= 2 and #p < 120 then path = p; targetTile = ef.tile; break end
+				end
+			end
+			if path and targetTile then
+				local alreadyMovingThere = fleetState == "Moving" and currentTargetAttr ~= nil and (currentTargetAttr == path[2].Name or currentTargetAttr == targetTile.Name)
+				if not alreadyMovingThere then fire(FleetRemotes.MoveFleet, path, fleet); markAction() end
+				lastFleetOrder[fleet] = { t = clock, target = targetTile }
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Airforce
+-- ============================================================================
+local lastAirDeploy = -1000
+local function managerAirforce(country)
+	if Config.AirShare <= 0 then return end
+	local airforce = getChild(country, "Airforce")
+	local cities = getChild(country, "Cities")
+	local techs = getChild(country, "Techs")
+	if not airforce or not cities or not techs then return end
+	local money = getAttr(country, "money", 0) or 0
+	local wish = getResearchWish(country, 20000)
+	local airfields = {}
+	for _, city in ipairs(cities:GetChildren()) do
+		local airfield = city:FindFirstChild("Airfield")
+		if airfield then airfields[#airfields + 1] = { city = city, airfield = airfield } end
+	end
+	if #airfields == 0 then return end
+	table.sort(airfields, function(a, b)
+		return (getAttr(a.airfield, "planeCount", 0) or 0) > (getAttr(b.airfield, "planeCount", 0) or 0)
+	end)
+	local baseCost = getAttr(airforce, "airfieldBaseUpgradeCost", 15000) or 15000
+	local perLevel = getAttr(airforce, "airfieldUpgradeCostPerLvl", 10000) or 10000
+	local maxLvl = getAttr(airforce, "airfieldUpgradeLimit", getAttr(airforce, "airfieldMaxLvl", 6)) or 6
+	local main = airfields[1]
+	local level = getAttr(main.airfield, "level", 1) or 1
+	if level < maxLvl then
+		local cost = baseCost + level * perLevel
+		if money >= cost + 12000 + wish and canCall("airfieldUpgrade", 8) then
+			invoke(PlanesRemotes.TryUpgradeAirfield, main.city); markAction()
+		end
+	end
+	if (getAttr(main.airfield, "priority", 0) or 0) <= 0 and canCall("airfieldPriority", 20) then
+		fire(PlanesRemotes.SetAirfieldPriority, main.city, true)
+	end
+	local items = getChild(country, "ProductionItems")
+	if items then
+		local hStock = getAttr(items:FindFirstChild("Hydrogen Bomb"), "stock", 0) or 0
+		local nStock = getAttr(items:FindFirstChild("Nuke"), "stock", 0) or 0
+		local wanted = nil
+		if hStock >= 1 then wanted = "Hydrogen Bomb" elseif nStock >= 1 then wanted = "Nuke" end
+		if wanted and getAttr(country, "warhead") ~= wanted and canCall("setWarhead", 20) then
+			fire(PlanesRemotes.SetWarhead, wanted)
+		end
+	end
+	local enemies = enemyNames(country)
+	if #enemies == 0 or os.clock() - lastAirDeploy < 10 then return end
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local cache = getMapCache()
+	for _, entry in ipairs(airfields) do
+		local airfield = entry.airfield
+		local planeCount = getAttr(airfield, "planeCount", 0) or 0
+		if planeCount > 0 then
+			local cityTile = cache.map and cache.map:FindFirstChild(getAttr(entry.city, "tileName") or "") or nil
+			local cityPos = cityTile and cityTile.Position or nil
+			local targetTile, bestDist = nil, math.huge
+			for _, tile in ipairs(cache.tiles) do
+				if not isSea(tile) then
+					local owner = tileCountryName(tile)
+					if owner and enemySet[owner] then
+						local dist = cityPos and (tile.Position - cityPos).Magnitude or 0
+						if getAttr(tile, "terrain") == "urban" then dist = dist * 0.6 end
+						if dist < bestDist then bestDist = dist; targetTile = tile end
+					end
+				end
+			end
+			if not targetTile then continue end
+			local data = jdec(getAttr(airfield, "planeData"), {})
+			if type(data) ~= "table" then data = {} end
+			local planeData = {}
+			local any = false
+			for _, planeName in ipairs(PLANE_NAMES) do
+				local n = tonumber(data[planeName]) or 0
+				if n > 0 then
+					local send = math.max(1, math.floor(n * 0.5 + 0.5))
+					planeData[planeName] = send; any = true
+				else planeData[planeName] = 0 end
+			end
+			if any then
+				local items2 = getChild(country, "ProductionItems")
+				local nStock2 = getAttr(items2 and items2:FindFirstChild("Nuke"), "stock", 0) or 0
+				local useNuke = nStock2 >= 1 and (planeData["Bomber II"] or 0) > 0
+				local ok, result
+				if useNuke then
+					planeData["Bomber II"] = math.min(planeData["Bomber II"], 1)
+					ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, targetTile, planeData, "nuke")
+				else
+					local regionName = getAttr(targetTile, "airRegion")
+					local airMap = Workspace:FindFirstChild("AirMap")
+					local airTile = airMap and regionName and airMap:FindFirstChild(regionName)
+					if airTile then ok, result = invoke(PlanesRemotes.TryDeployPlanes, entry.city, airTile, planeData) end
+				end
+				if ok then lastAirDeploy = os.clock(); markAction() end
+				break
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Tile projects
+-- ============================================================================
+local function isOwnTile(tile, myColorHex)
+	return not isSea(tile) and tileColorHex(tile) == myColorHex
+end
+
+local function isBorderTile(tile, enemySet, cache)
+	for _, n in ipairs(cache.adj[tile] or {}) do
+		if not isSea(n) then
+			local owner = tileCountryName(n)
+			if owner and enemySet[owner] then return true end
+		end
+	end
+	return false
+end
+
+local function managerTileProjects(country)
+	local techs = getChild(country, "Techs")
+	if not techs then return end
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) ~= "Color3" then return end
+	local myColorHex = myColor:ToHex()
+	local money = getAttr(country, "money", 0) or 0
+	local wish = getResearchWish(country, 30000)
+	local enemies = enemyNames(country)
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local stagingSet = getStagingTargets(country)
+	for name in pairs(stagingSet) do enemySet[name] = true end
+	local cache = getMapCache()
+	local borderTiles = {}
+	local interiorTiles = {}
+	local coastalTiles = {}
+	for _, tile in ipairs(cache.tiles) do
+		if isOwnTile(tile, myColorHex) then
+			local isBorder = next(enemySet) ~= nil and isBorderTile(tile, enemySet, cache)
+			if isBorder then borderTiles[#borderTiles + 1] = tile end
+			local coastal = false
+			for _, n in ipairs(cache.adj[tile] or {}) do if isSea(n) then coastal = true; break end end
+			if coastal then coastalTiles[#coastalTiles + 1] = tile end
+			if not isBorder and not coastal and not tileHasModel(tile) then interiorTiles[#interiorTiles + 1] = tile end
+		end
+	end
+	if isTechDone(country, "Industry II") and money >= 100000 + 25000 + wish and canCall("experimentalFacility", 20) then
+		local hasFacility = (getAttr(country, "experimentalFacilities", 0) or 0) > 0
+		if not hasFacility then
+			for _, tile in ipairs(cache.tiles) do
+				if isOwnTile(tile, myColorHex) then
+					if getAttr(tile, "hasExperimentalFacility") == true or getAttr(tile, "experimentalFacilityBuildStart") then hasFacility = true; break end
+				end
+			end
+		end
+		if not hasFacility then
+			for _, tile in ipairs(interiorTiles) do
+				local hasOther = getAttr(tile, "fortLevel", 0) > 0 or getAttr(tile, "hasMissileSilo") == true or getAttr(tile, "hasCoastalBattery") == true
+				if not hasOther and not getAttr(tile, "experimentalFacilityBuildStart") then
+					fire(TileProjectRemotes.PurchaseExperimentalFacility, tile); markAction(); money -= 100000; break
+				end
+			end
+		end
+	end
+	if next(enemySet) ~= nil and canCall("fortBuy", 2) then
+		local fortPrice = getAttr(techs, "tileFortPrice", 5000) or 5000
+		for _, tile in ipairs(borderTiles) do
+			local level = getAttr(tile, "fortLevel", 0) or 0
+			local building = getAttr(tile, "fortBuildStart") or getAttr(tile, "fortBuildQueue")
+			if level < 3 and not building and money >= fortPrice * 2 + 8000 + wish then
+				if canCall("fortTile_" .. tile.Name, 15) then fire(TileProjectRemotes.PurchaseFort, tile); markAction(); break end
+			end
+		end
+	end
+	if isTechDone(country, "Coastal Defences") and money >= 30000 + 15000 + wish and canCall("coastalBattery", 12) then
+		for _, tile in ipairs(coastalTiles) do
+			if getAttr(tile, "hasCoastalBattery") ~= true and not getAttr(tile, "coastalBatteryBuildStart") then
+				fire(TileProjectRemotes.PurchaseCoastalBattery, tile); markAction(); break
+			end
+		end
+	end
+	if isTechDone(country, "Ballistic Missiles I") and money >= 60000 + 25000 + wish and canCall("missileSilo", 12) then
+		for _, tile in ipairs(interiorTiles) do
+			if getAttr(tile, "hasMissileSilo") ~= true and not getAttr(tile, "missileSiloBuildStart") then
+				fire(TileProjectRemotes.PurchaseMissileSilo, tile); markAction(); money -= 15000; break
+			end
+		end
+	end
+	if money >= 250000 + wish and canCall("infrastructure", 25) then
+		if isTechDone(country, "Railways") then
+			for _, tile in ipairs(interiorTiles) do
+				if getAttr(tile, "hasRailway") ~= true and not getAttr(tile, "railwayDoneAt") then
+					fire(TileProjectRemotes.PurchaseRailway, tile); markAction(); break
+				end
+			end
+		end
+		if isTechDone(country, "Bridges") then
+			for _, tile in ipairs(borderTiles) do
+				if not getAttr(tile, "bridgeBuildStart") then
+					fire(TileProjectRemotes.PurchaseBridge, tile); markAction(); break
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Strikes & Missiles
+-- ============================================================================
+local function managerStrikes(country)
+	if not StrikesCommon then return end
+	if Config.Aggression < 40 and #enemyNames(country) == 0 then return end
+	local enemies = enemyNames(country)
+	if #enemies == 0 then return end
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local money = getAttr(country, "money", 0) or 0
+	local cache = getMapCache()
+	local droneStock = 0
+	local items = getChild(country, "ProductionItems")
+	if items and items:FindFirstChild("Drones") then droneStock = getAttr(items.Drones, "stock", 0) or 0 end
+	for _, tile in ipairs(cache.tiles) do
+		if not isSea(tile) then
+			local owner = tileCountryName(tile)
+			if owner and enemySet[owner] then
+				local model = findEnemyModelOnTile(tile, enemySet)
+				if model and getAttr(model, "state") ~= nil then
+					if droneStock >= 1 and StrikesCommon.GetDroneBlockReason then
+						local ok, reason = pcall(StrikesCommon.GetDroneBlockReason, country, tile)
+						if ok and reason == nil and canCall("droneStrike", 12) then
+							local res = invoke(StrikeRemotes.UseStrike, tile, "drone")
+							if res then droneStock -= 1; markAction() end
+						end
+					end
+					if StrikesCommon.HasGas and StrikesCommon.HasGas(country) and StrikesCommon.gas and money >= (StrikesCommon.gas.price or 0) + 30000 then
+						if StrikesCommon.GetGasBlockReason then
+							local ok, reason = pcall(StrikesCommon.GetGasBlockReason, country, tile)
+							if ok and reason == nil and canCall("gasStrike", 25) then
+								local res = invoke(StrikeRemotes.UseStrike, tile, "gas")
+								if res then markAction() end
+							end
+						end
+					end
+					if canCall("strikeScan", 3) then break end
+				end
+			end
+		end
+	end
+end
+
+local function managerMissiles(country)
+	if Config.Aggression < 50 then return end
+	local enemies = enemyNames(country)
+	if #enemies == 0 then return end
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local myColor = getAttr(country, "color")
+	if typeof(myColor) ~= "Color3" then return end
+	local myHex = myColor:ToHex()
+	local cache = getMapCache()
+	local silos = {}
+	for _, tile in ipairs(cache.tiles) do
+		if not isSea(tile) and tileColorHex(tile) == myHex and getAttr(tile, "hasMissileSilo") == true then silos[#silos + 1] = tile end
+	end
+	if #silos == 0 then return end
+	local items = getChild(country, "ProductionItems")
+	if not items then return end
+	local target = nil
+	for _, tile in ipairs(cache.tiles) do
+		if not isSea(tile) then
+			local owner = tileCountryName(tile)
+			if owner and enemySet[owner] then
+				if getAttr(tile, "terrain") == "urban" then target = tile; break
+				elseif not target and findEnemyModelOnTile(tile, enemySet) then target = tile end
+			end
+		end
+	end
+	if not target then return end
+	local nukeItem = items:FindFirstChild("Nuke")
+	if nukeItem and (getAttr(nukeItem, "stock", 0) or 0) >= 1 and canCall("nukeLaunch", 25) then
+		local ok = invoke(TileProjectRemotes.LaunchMissile, silos, target, "nuke")
+		if ok then markAction() end
+		return
+	end
+	local siloLevel = getAttr(silos[1], "missileSiloLevel", 1) or 1
+	local missileName = nil
+	if CountryProductionCommon and CountryProductionCommon.GetMissileItemName then
+		missileName = CountryProductionCommon.GetMissileItemName(siloLevel)
+	else
+		missileName = ({ "Short-Range Missiles", "Intermediate-Range Missile", "Intercontinental Missile" })[math.clamp(math.floor(siloLevel), 1, 3)]
+	end
+	local missileItem = missileName and items:FindFirstChild(missileName)
+	if missileItem and (getAttr(missileItem, "stock", 0) or 0) >= 1 and canCall("missileLaunch", 12) then
+		local ok = invoke(TileProjectRemotes.LaunchMissile, silos, target, "missile")
+		if ok then markAction() end
+	end
+end
+
+-- ============================================================================
+-- Event handlers
+-- ============================================================================
+local function capitalTileOf(countryObj)
+	if not countryObj then return nil end
+	local cities = getChild(countryObj, "Cities")
+	local map = Workspace:FindFirstChild("Map")
+	if not cities or not map then return nil end
+	for _, city in ipairs(cities:GetChildren()) do
+		if getAttr(city, "isCapital") == true then
+			local tn = getAttr(city, "tileName")
+			if tn ~= nil then return map:FindFirstChild(tostring(tn)) end
+		end
+	end
+	return nil
+end
+
+local function setupEventHandlers()
+	pcall(function()
+		DiplomacyRemotes.AllianceRequestResponse.OnClientEvent:Connect(function(instance)
+			if instance then fire(DiplomacyRemotes.AllianceRequestResponse, instance, true); markAction() end
+		end)
+	end)
+	pcall(function()
+		DiplomacyRemotes.ShouldPuppet.OnClientEvent:Connect(function(countryObj)
+			if not countryObj then return end
+			local me = getMyCountry()
+			local accept = false
+			if me and countryObj ~= me then
+				local myColor = getAttr(me, "color")
+				local myHex = typeof(myColor) == "Color3" and myColor:ToHex() or nil
+				local myCap = capitalTileOf(me)
+				local capSafe = myCap ~= nil and myHex ~= nil and tileColorHex(myCap) == myHex
+				local theirCap = capitalTileOf(countryObj)
+				local theirColor = getAttr(countryObj, "color")
+				local theirHex = typeof(theirColor) == "Color3" and theirColor:ToHex() or nil
+				-- Only puppet a country whose capital we actually hold. If our own
+				-- capital fell, the same prompt asks us to submit to the victor —
+				-- accepting that hands the whole country over.
+				local holdTheirs = theirCap ~= nil and myHex ~= nil and theirHex ~= myHex and tileColorHex(theirCap) == myHex
+				accept = capSafe and holdTheirs
+			end
+			fire(DiplomacyRemotes.ShouldPuppet, countryObj, accept)
+			if accept then markAction() end
+		end)
+	end)
+	pcall(function()
+		DiplomacyRemotes.TreatyResponse.OnClientEvent:Connect(function(treaty)
+			if not treaty then return end
+			local accept = false
+			local ok, data = pcall(function() return jdec(treaty:GetAttribute("data"), {}) end)
+			if ok and type(data) == "table" then
+				local treatyType = data.treatyType
+				if treatyType == "Aid" then accept = true
+				elseif treatyType == "Demand" then accept = false
+				elseif treatyType == "Peace" then
+					local money = tonumber(data.money) or 0
+					local manpower = tonumber(data.manpower) or 0
+					local giveTiles = data.giveTiles or {}
+					local takeTiles = data.takeTiles or {}
+					local puppet = data.puppet == true
+					accept = (not puppet) and #takeTiles == 0 and #giveTiles == 0 and money >= 0 and manpower >= 0
+				end
+			end
+			fire(DiplomacyRemotes.TreatyResponse, treaty, accept)
+			markAction()
+		end)
+	end)
+	pcall(function()
+		DiplomacyRemotes.AllianceCallToWar.OnClientEvent:Connect(function(ally, target)
+			if target and target.Parent == Countries and getAttr(target, "isDead") ~= true then
+				invoke(DiplomacyRemotes.TryDeclareWar, target); markAction()
+			end
+		end)
+	end)
+	pcall(function()
+		task.spawn(function()
+			task.wait(3)
+			if Config.AutoDaily and DailyRewardRemotes and DailyRewardRemotes:FindFirstChild("Claim") then
+				invoke(DailyRewardRemotes.Claim)
+			end
+		end)
+	end)
+end
+
+-- Lucide icons (https://lucide.dev) — ISC License, free for commercial use
+local ICON_DATA = {
+	["factory"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAkElEQVR4AWP4TyIkUwP7/wn/v/wHgS9AFjthDRPAimFgAmENINNNwSxTsC0ENYAATAiZTVsNIv8XA1m96GxcGmL/v4EGASobh4bdOEicGv4DzYzFwsaqoRfIXgx0NTobpwZccMA0nPp/BitNPQ208gMieeOC8GQP4aJmIFwAnLEgGhBZFBeAZ11CLseAJGsAAL3W3ReeR/B1AAAAAElFTkSuQmCC",
+	["handshake"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABaElEQVR4AWP4TyIkU8MpIESVCPu/9f+X////v/y/7L81shoQkwUogR/s/r8TTLNANKhjUfLyf+Z/caCcyv/G/5/houoQDQ5A5gGoU4T+XwTyLv4XQ3Ke+P/Q/z7/zwPFHSAavIDMHWApQahyISze3QGU8YJoKAQyJ4EFtyMpVwCap4CkYRJQrhCioQHIbADSPED6538RsE1boK7eAmRDNEBVIemFahADagE57Mv//eCAhdkIdQeS66BO+gmEMG+LIfkJ6lOQsgMQ/wOhAFjLfyAJcwgs1IRgYQkSvAMJYSjkAULk0IFpsQCSdyAa/gKZyOEOg6f+nwM7BqIFBP5CNJzDEfYIcRGwv/6DUhOqO1E1wMRFgPaDNICdiu41dMdchofbduTkja4F4ZhiqOu3A0MQLQMha4G4+TJQ+TUgXY4cbvjcDAHnUYMZmzdhbs7+Px2IUWMFI08LwuMa6mZ0iE0QPa4JasALAdGu/HwG0nBoAAAAAElFTkSuQmCC",
+	["flag"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAtklEQVR4AWP4TyJEMCX+d/y/8P/f////r/+f/d+BkIbg/5+ASpHBtf9Z/2WAMuL/C/6/AsJgVA2vgEo2Ac1l+c/03+h/0/+naNr/A1WgaAABZKuZ/of9Xwu29fP/bf99EfK4NKDDUQ3009AGTEsgcP3/nP+uxGhABQ/+NwATCRMwsTgAEw3WpLHxvyM0LTUAlaOCT+iJD9MPrkCHXQeK/gM6tAOY+KHixHoaDoeThlNASJIGoiEAX+G7T/PxGZsAAAAASUVORK5CYII=",
+	["circle-dollar-sign"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABG0lEQVR4AWP4TyJEFxD+n/Z/y//H/0HgMZCVBhTBqYH9f/P/z2ClyOAzUJQdmwb5/xfBCnb+j/uv9p8RCNWArJ1gsYtAWTQN8v+fASWu/7fCcLUVUPQ/UBaqBeYYkOmH//PDlZ0CQhibHygDsgXsMIhQM9h0hHIGsEMQPH6wLc0wDcJgr0Icw/5/wv8vKJ6G2GQF9j4wxECcNLBXIWZNwAglmNNA3k+DaNgCZMZBhUGmm2I4CQTjgCJbIBpA0aRGUIMaOCrBGkCAEauTvgD5sEhjhBiCrgHT0xMwNSA7CTVYTcG2YDgJ2dO4NSB5GjlYT2EEK8xJSMGKHHGoGhCeRok4kpMGGYmP5OQN0UJSBoI4jKQsCoEkFQJEQQBCMwZS34d5NwAAAABJRU5ErkJggg==",
+	["users"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAqUlEQVR4AWP4TyLEJ6n5f93/X0C4DsgiQoPm/w//YeADQgtuDeuACtf+FwPCtUDWOsIafgGViYFZYkDWLxpoIMJJqKFC0NOYCggEKw4noEOCniRNwym4I+EOw+8khAa4zwgmBSiEG4M7WNEh1KG4Iw4TggBJGk4BIVQDxDHIAJfDwBqQvYsRKtg0wAIUa6hg04CIMiyhgk0D2Pe4QgWbBrDvcYUKNg0kQQAV3sWCnpNKSQAAAABJRU5ErkJggg==",
+	["save"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAnElEQVR4AWP4TyIkUwP7/wn/v/zHBn7/X/1fEFPDBKyKYeDifyF0DSDTTYE0CKA6QQKoHEULhIIpxNTAAFSKooWwBoQWsF9QNbzCcP8pJC2rMTUEY2iBaAD5BRRiGBrwQagaemvA9MN/oEgwbg2YyiFacGrA5jQ0ueGjAXfyhomZAskvCA34MxAMTEBowJ1FYeALUAU7QgMJkGQNADuBCKYY3mqGAAAAAElFTkSuQmCC",
+	["folder-open"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA1klEQVR4AWP4TyIkSwP7/wn/v/yHgQ//2wlpmABXDAMt+DWATDeFCzkAef/+2+HTAALIgm0YNn4BuoIdtwbG/x1An6CDCbg1YEJTsC0kaEBSg64h4f8jDMfAwMT/HOgavHAqhmlB03AZyKrC44+vqBrCgfTj/6w4NEgAZb+hargFpJNxejsKKLsNVcMpIGTCqWE2UFUJ8cHK8P8OUJUx8RrkgWo+khJxCUA162EaUFMrNsgK9O7//7kwDZj5ARv4AAxYqAbUHIcdnP1vBrGNcOigQdprAADzw+JrLongfgAAAABJRU5ErkJggg==",
+	["flame"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABM0lEQVR4AWP4TyKkkgb5/xf+nyJeg/j/B/9BQIdYDXvByv//7yNOgxlQ6ev/rkDy439hYjRUA5VOBNLbgfQ8YjTUABV2AWn1/9+ArGTCGhyAyh78ZwSyEsE+SSLs6VtAZdFgVjlYSzkhDSCTD0DZSWAtMdg0sP8/A40sbqCSP3DxVHB4iWNqyAebJQVkSQHpH0g2bgbyWzE1nAVruPm/AYj//1+CpMEJyL+IqeEvWBgCLqJEGTNYDEMDCLD/jwTaEPmfFSUQmLBruAoUNMMSZpDEchVTwwyg8CSsGiYBZWZgatADh40+hnJ9oOh/oCyWiJsOlHiKpkUfKPIfKIMl4hj+c/w/BLZlEtDVTEBoBmSBTD8ElMGqAaQFZAsqmI6sHFta0gN6EBRioJCZgXA7bg0EIAABma6GuI93gAAAAABJRU5ErkJggg==",
+	["minus"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAIElEQVR4AWP4TyIc1TDyNJz6jw+cooKG4RBKoxqoqAEAifRc6wQpzV8AAAAASUVORK5CYII=",
+	["zap"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA40lEQVR4AWP4TyLELaXy/8j//0CsQpwGtf9PgcpB4AgxGiDKD/2XBWshqAGmnPt/GJA+S0gDQjnD/5VAVh5+DcjK+f7/BLIl8WlAVs7wPxHI3oMvWFGVM/zfDeQl4daArpwBGqwQcPS/MqoGVQzlDP97UbRA4wMmCYpVVOXIUBwRH8jWi+NQzg00CsOGoyjW92IofwpLUzBhFTQt6MrVcEUcauhjKMemYQ889LEox9QgCVTy6z8/LuWYGvKAilbiVo6p4SxQWRhu5ZgaQEAWt3JMDaAYBwEcyjE14Mj6+IKVAAQA1lG5ae/QwXAAAAAASUVORK5CYII=",
+	["sliders-horizontal"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAYElEQVR4AWP4TyKkqoZTQEiSBhDAoeEUWBIBICajA7AomRpIdhKVPE1UsGI1FZ8GrO4mFKzYwg1vsBKhgWQnUeBpkoOVoI2ENGD4CVso4UqAeFIrQQ0kO4mKniY5WDEgALbpuyWqmHYLAAAAAElFTkSuQmCC",
+	["swords"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA40lEQVR4AWP4TyIkU8Op/yDw+//q/4IYSgSBor/B8qcQGhDg4n8hFOVCQBEEQNHA8F8CLImsBaL8IlAGpgaqAWQlSBCmAKKFA4knAXYyXMNquASyFqn/P1BEVyM0CCIpQ9XCgSQCDhB016JrQXUYSjzg0oJwGEbE4dYCchjWmMbtMJxJA5sWlf/nILGMquEUUBjdZEQ8n8PUcA6rY1TQEwwhx2D4A9n9yKYhJzocGtDdC9OOZgfCw+ghAvMTzHlQcYSH0cMcFmoIu8E2IzsHHnQYEBGCSIkPKXIwIMI2cgsBEiAA15Pl7RelU3UAAAAASUVORK5CYII=",
+	["settings-2"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAcklEQVR4AWP4TyKkpwbN/+v+/wLCdUAWERo0/3/4DwMf8GmBMdYBFa79LwaEa4GsdYQ1/AIqEwOzxOA2IYNTFGsg2Ukke5rkYCUaUlkDFmfiV44lIPBpwBrUCOlTWCMMEZm/KNZAspOo4GmSgxUrpL0GAIZarDOW770EAAAAAElFTkSuQmCC",
+	["info"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA+UlEQVR4AWP4TyJEFxD+n/Z/y//H/0HgMZCVBhTBqYH9f/P/z2ClyOAzUJQdmwb5/xfBCnb+j/uv9p8RCNWArJ1gsYtAWTQN8v+fASWu/7fCcLUVUPQ/UBaqBeYYkOmH//Nj9Sg/UAZkC9hhEKFmsOnYlUO0gGxphmkQBnsV1TGn/p9BcxjI+8AQA3HSwF5FNRNdAwPY+2kQDVuAzDiCURYHVLUFogEUTWoENaiBoxKsAQQYMZx0Ck2EEawOpwawJC4N2JyEqQHJSdg8jakBydPYghVTA1KwYo84VE+jRBzJSYOMxEdy8oZoISkDQRxGUhaFQJIKAaIgALpryWf0bn0tAAAAAElFTkSuQmCC",
+	["crown"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABSElEQVR4AWP4TyKkkgb1/0+BUJ14DRv/g8BGXBos//f+t0ESNAcq/gKE/4EshKjN/77/VhANr4BSv/4nwKX2AvmtQPgfyIKJJQBV/P//GqLhIdgB//+3gaXcgaw3//mB8A2Q5Q4Wa4OqeAjRMAfIPP//D5Bc9p/j/xkgXQpWVgpknQGKLAPSf4Aq/gNVgjWEApn7/rv+/wA24///5/85wRo4gSyIyAeg7D4gHQrRIAA2geO/LtRxMXCXR4P5D4AyHP9/A1kCsGA9DuT4Ammh/1H/jVGC0fh/5H9BIO0LVHEcEQ8NQO5kvDE8GaiiAaHBCsi9hVfDTaAKYCwgYhrkYQWcyhXAHkdJGquBQmk4NaQBZVejakgBCq3BqWENUDYFVYMcNC5xAzlUDQz/i/5/x6n4O1AWqg5fyGCFFGg4hdcHp6iggVZ+AAC42eHODD7BgwAAAABJRU5ErkJggg==",
+	["shield"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA/klEQVR4AWP4TyLELpzy/w0QphCnQfz/8v8wsPy/GD4NzP9t/0/9/xWo8PP/GCD8DGR9+T/lvw1QBkND8P9XcHM3/FcAiykAWTDwCqgCRQNI+b//F/5P+K+N4gSd/xOBov/AWlA0gAC+0IHLj2qgqYanQAEVnMpVgLJPUTWAEkESTg1J4ASDoiERKHQBp4YLQNlEVA3sYEeVY1VeDnYQO6oGhv8eYI9lYijPAIt7wPjIUplgqbX/peAikv9Xg8WyEKpQTYv8/wko/eP/9P+6/7WAmek7kPfpfxSyGnQHyPxfBc80ILDmvyyqCmyeVAea/er/W6A9mpiyuAISJwQAVRyy685cDqMAAAAASUVORK5CYII=",
+	["rotate-ccw"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA8UlEQVR4AWP4TyIkU8MpIISwuP8n/t/w/8F/ELj3f/X/6P+s2DSAAIgu+f8azEYGT/4HYdcg8P8wmD72P/m/5n9GINT5n/H/ElhsOjYNF4H4+X8PDFdn/v+OrAWhAaRFEqtH7cBaoA5D1gABMO+j2gLyC9j7sFDCr4EB7JdoUuIhA6hhNSkadMDxgiXicEFGWFwhPM1IioZ7QI4OKU5aDeRmkOLpaCD3El4NaMHKCoyW/8DowaUcI+IYgBH/H5gA7LAqx5I0QHA6WAumLVgTH0ILyC8ZwDAhkLwRDgP5hYgMhICswLBYDY4XvFmUBEiyBgCxsLwv7W4NDQAAAABJRU5ErkJggg==",
+	["scale"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAA60lEQVR4AWP4TyKkmoZTQEiSBhAgWgPn/xSwhhQgC68G3v9W/9P/L///GawcBD4DeelAUV50DafgSiDgGBKJAGBfoWo48X/p/6z/inA/KAJ5S4GiGBoY/juChRyxehpFDia4ECy4EKsGFDmIENf/b2DBb0AWugY0OYhgIlDgIBD+B7LQNaDJQQQhXIgUugY0OZCQItRCiOWgMEJowJADCTbCvQTyXiOKBgw5EPMBkFn7nw0Ia4GsBygaMORAgmdQ4vMMigYMOZAg+/88YCz+BcJTQBY7igYMOaokbxI0oKdapERHJQ1EQJI1AAAzCfOBr+y+9wAAAABJRU5ErkJggg==",
+	["coins"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAABGUlEQVR4AWP4TyLELSXxv/X/+f8gcB7IkiCkIfL/R7BiGPgIFMGjIRKsaNN/x/8sQOgIZIEAWAt2x4BML0ERKwHbAnQYNg2tYNNBrFNA1imoKMiWVuwaQF51hGv4DxV1BHsfqwYQYEFiQ1gsEDYFGsT/t/9f+58fxUnIGtCcFPn/E1jSAMXTIF9g9TQk3Df/NycuWCXBCoqJjziQEzYCadH/U/53wLXgSRowTx4BS3nC4xtn4oMFY/H/k0DWDXiQYoUg4h883FmAyhG+MQAHMhYNyOHuCWS/A7PMgay12DWAPL0ZLtQB9fhmoGg7dg2QcC9FkSgGinwCxj5WDYiIg4X7RkS4Y9eAJ9xxaYCFOyjEQOEuiS9YSYIArBbXK23LYUgAAAAASUVORK5CYII=",
+	["x"] = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAQAAABKfvVzAAAAZUlEQVR4AWP4TyIcbhpO/T/3XwhDiRBQ9BR2Def+//9/EU2LEFDkP1AGqwaIJLIWTBE0P6AqwKIc09MIRViVYwslmEKsyrEHK0QLVuVU0UCik0j0NInBSnLEkZw0SE58RMHhoAEAlieC1x8iVWkAAAAASUVORK5CYII=",
+}
+
+-- ============================================================================
+-- Icons — Lucide (https://lucide.dev), ISC License (free for any use)
+-- 24x24 white PNGs embedded as base64 and materialized via getcustomasset.
+-- ============================================================================
+local ICON_FALLBACK = {
+	zap = "A", ["sliders-horizontal"] = "G", factory = "E", swords = "M", handshake = "D",
+	["settings-2"] = "C", info = "i", flag = "C", ["circle-dollar-sign"] = "$", crown = "P",
+	shield = "D", users = "U", save = "S", ["folder-open"] = "L", ["rotate-ccw"] = "R",
+	scale = "C", flame = "F", coins = "M", minus = "–", x = "×",
+}
+
+local iconAssetCache = {}
+
+local function decodeBase64(b64)
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local lookup = {}
+	for i = 1, #alphabet do lookup[alphabet:sub(i, i)] = i - 1 end
+	local out = {}
+	local acc, bits = 0, 0
+	for i = 1, #b64 do
+		local ch = b64:sub(i, i)
+		if ch == "=" then break end
+		local v = lookup[ch]
+		if v then
+			acc = acc * 64 + v
+			bits += 6
+			if bits >= 8 then
+				bits -= 8
+				local pow = 2 ^ bits
+				out[#out + 1] = string.char(math.floor(acc / pow) % 256)
+				acc = acc % pow
+			end
+		end
+	end
+	return table.concat(out)
+end
+
+local function getIconAsset(name)
+	if iconAssetCache[name] ~= nil then return iconAssetCache[name] end
+	local url = ""
+	local b64 = ICON_DATA[name]
+	if b64 and type(getcustomasset) == "function" and type(writefile) == "function" then
+		local data = nil
+		local function payload()
+			if not data then data = decodeBase64(b64) end
+			return data
+		end
+		for _, path in ipairs({ "DeepSeekHubAssets/" .. name .. ".png", "DeepSeekHub_" .. name .. ".png" }) do
+			local ok, res = pcall(function()
+				if path:find("/") and type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("DeepSeekHubAssets") then
+					pcall(makefolder, "DeepSeekHubAssets")
+				end
+				local exists = type(isfile) == "function" and isfile(path)
+				if not exists then writefile(path, payload()) end
+				return getcustomasset(path)
+			end)
+			if ok and type(res) == "string" and res ~= "" then url = res; break end
+		end
+	end
+	iconAssetCache[name] = url
+	return url
+end
+
+local function makeIcon(parent, name, size, color, zIndex)
+	local holder = Instance.new("Frame")
+	holder.Name = "Icon_" .. name
+	holder.Size = UDim2.new(0, size, 0, size)
+	holder.BackgroundTransparency = 1
+	holder.ZIndex = zIndex or 2
+	holder.Parent = parent
+	local url = getIconAsset(name)
+	if url ~= "" then
+		local img = Instance.new("ImageLabel")
+		img.Name = "Image"
+		img.BackgroundTransparency = 1
+		img.Image = url
+		img.ImageColor3 = color
+		img.Size = UDim2.new(1, 0, 1, 0)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ZIndex = zIndex or 2
+		img.Parent = holder
+	else
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "Fallback"
+		lbl.Text = ICON_FALLBACK[name] or "•"
+		lbl.TextColor3 = color
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = math.max(9, math.floor(size * 0.8))
+		lbl.BackgroundTransparency = 1
+		lbl.Size = UDim2.new(1, 0, 1, 0)
+		lbl.ZIndex = zIndex or 2
+		lbl.Parent = holder
+	end
+	return holder
+end
+
+local function setIconColor(holder, color)
+	if not holder then return end
+	local img = holder:FindFirstChild("Image")
+	if img and img:IsA("ImageLabel") then
+		img.ImageColor3 = color
+		return
+	end
+	local lbl = holder:FindFirstChild("Fallback")
+	if lbl and lbl:IsA("TextLabel") then lbl.TextColor3 = color end
+end
+
+-- ============================================================================
+-- GUI — DeepSeek Hub v4 (English UI, Lucide icons, responsive)
+-- ============================================================================
+local Theme = {
+	bg         = Color3.fromRGB(11, 14, 21),
+	sidebar    = Color3.fromRGB(14, 18, 28),
+	card       = Color3.fromRGB(18, 24, 38),
+	cardHover  = Color3.fromRGB(24, 32, 50),
+	navActive  = Color3.fromRGB(27, 36, 58),
+	border     = Color3.fromRGB(32, 43, 63),
+	borderSoft = Color3.fromRGB(25, 34, 50),
+	accent     = Color3.fromRGB(109, 139, 255),
+	accent2    = Color3.fromRGB(157, 180, 255),
+	violet     = Color3.fromRGB(167, 139, 250),
+	text       = Color3.fromRGB(243, 246, 252),
+	subtext    = Color3.fromRGB(154, 167, 189),
+	muted      = Color3.fromRGB(100, 113, 138),
+	success    = Color3.fromRGB(52, 211, 153),
+	danger     = Color3.fromRGB(248, 113, 113),
+	track      = Color3.fromRGB(31, 42, 64),
+	knob       = Color3.fromRGB(248, 250, 255),
+}
+
+local function pickFont(name, fallback)
+	local ok, font = pcall(function() return Enum.Font[name] end)
+	if ok and font then return font end
+	return fallback
+end
+local FONT_BOLD = pickFont("BuilderSansBold", Enum.Font.GothamBold)
+local FONT_SEMI = pickFont("BuilderSansSemiBold", FONT_BOLD)
+local FONT_MED  = pickFont("BuilderSansMedium", Enum.Font.GothamMedium)
+local FONT_REG  = pickFont("BuilderSans", Enum.Font.Gotham)
+
+local function makeCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function makeStroke(parent, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1
+	s.Transparency = transparency or 0.4
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function makeGradient(parent, c1, c2, rotation)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(c1, c2)
+	g.Rotation = rotation or 0
+	g.Parent = parent
+	return g
+end
+
+local function pctText(v)
+	return math.floor(v + 0.5) .. "%"
+end
+
+local function buildGUI()
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	if not playerGui then return end
+	local old = playerGui:FindFirstChild("DeepSeekHub")
+	if old then old:Destroy() end
+	guiRefs = {}
+	table.clear(controlRegistry)
+	table.clear(presetCardRefreshers)
+
+	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local compact = viewport.X < 700 or viewport.Y < 480
+	local function layoutSize(vp)
+		local c = vp.X < 700 or vp.Y < 480
+		return math.clamp(vp.X - (c and 16 or 48), 300, 760), math.clamp(vp.Y - (c and 32 or 80), 240, 580)
+	end
+	local w, h = layoutSize(viewport)
+	local railW = compact and 62 or 186
+	local headerH = 56
+	local statsH = 62
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "DeepSeekHub"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.DisplayOrder = 100
+	screenGui.Parent = playerGui
+
+	local host = Instance.new("Frame")
+	host.Name = "Host"
+	host.Size = UDim2.new(0, w, 0, h)
+	host.Position = UDim2.new(0, math.max(0, (viewport.X - w) / 2), 0, math.max(0, (viewport.Y - h) / 2))
+	host.BackgroundTransparency = 1
+	host.Parent = screenGui
+
+	for i, spec in ipairs({
+		{ grow = 18, transp = 0.94, color = Theme.accent },
+		{ grow = 8, transp = 0.92, color = Theme.accent2 },
+	}) do
+		local g = Instance.new("Frame")
+		g.Name = "Glow" .. i
+		g.Size = UDim2.new(1, spec.grow, 1, spec.grow)
+		g.Position = UDim2.new(0, -spec.grow / 2, 0, -spec.grow / 2)
+		g.BackgroundColor3 = spec.color
+		g.BackgroundTransparency = spec.transp
+		g.BorderSizePixel = 0
+		g.ZIndex = i
+		g.Parent = host
+		makeCorner(g, 16 + spec.grow / 2)
+	end
+
+	local main = Instance.new("Frame")
+	main.Name = "Main"
+	main.Size = UDim2.new(1, 0, 1, 0)
+	main.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	main.BorderSizePixel = 0
+	main.ClipsDescendants = true
+	main.ZIndex = 5
+	main.Parent = host
+	makeCorner(main, 16)
+	makeGradient(main, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
+	makeStroke(main, Theme.border, 1, 0.1)
+
+	-- ========================================================================
+	-- Sidebar
+	-- ========================================================================
+	local sidebar = Instance.new("Frame")
+	sidebar.Name = "Sidebar"
+	sidebar.Size = UDim2.new(0, railW, 1, 0)
+	sidebar.BackgroundColor3 = Theme.sidebar
+	sidebar.BackgroundTransparency = 0.2
+	sidebar.BorderSizePixel = 0
+	sidebar.ZIndex = 7
+	sidebar.Parent = main
+
+	local sideLine = Instance.new("Frame")
+	sideLine.Size = UDim2.new(0, 1, 1, 0)
+	sideLine.Position = UDim2.new(1, -1, 0, 0)
+	sideLine.BackgroundColor3 = Theme.borderSoft
+	sideLine.BorderSizePixel = 0
+	sideLine.ZIndex = 8
+	sideLine.Parent = sidebar
+
+	local brand = Instance.new("Frame")
+	brand.Name = "Brand"
+	brand.Size = UDim2.new(1, 0, 0, headerH)
+	brand.BackgroundTransparency = 1
+	brand.ZIndex = 8
+	brand.Parent = sidebar
+
+	local logo = Instance.new("Frame")
+	logo.Size = UDim2.new(0, 30, 0, 30)
+	logo.Position = compact and UDim2.new(0.5, -15, 0, 13) or UDim2.new(0, 14, 0, 13)
+	logo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	logo.BorderSizePixel = 0
+	logo.ZIndex = 9
+	logo.Parent = brand
+	makeCorner(logo, 9)
+	makeGradient(logo, Theme.accent, Theme.violet, 45)
+
+	local logoText = Instance.new("TextLabel")
+	logoText.Text = "DS"
+	logoText.TextColor3 = Color3.fromRGB(255, 255, 255)
+	logoText.Font = Enum.Font.GothamBlack
+	logoText.TextSize = 13
+	logoText.BackgroundTransparency = 1
+	logoText.Size = UDim2.new(1, 0, 1, 0)
+	logoText.ZIndex = 10
+	logoText.Parent = logo
+
+	local brandTitle = Instance.new("TextLabel")
+	brandTitle.Text = "DeepSeek Hub"
+	brandTitle.TextColor3 = Theme.text
+	brandTitle.Font = FONT_BOLD
+	brandTitle.TextSize = 14
+	brandTitle.TextXAlignment = Enum.TextXAlignment.Left
+	brandTitle.BackgroundTransparency = 1
+	brandTitle.Position = UDim2.new(0, 52, 0, 11)
+	brandTitle.Size = UDim2.new(1, -58, 0, 18)
+	brandTitle.Visible = not compact
+	brandTitle.ZIndex = 9
+	brandTitle.Parent = brand
+
+	local brandSub = Instance.new("TextLabel")
+	brandSub.Text = "AutoGame  ·  V1"
+	brandSub.TextColor3 = Theme.muted
+	brandSub.Font = FONT_REG
+	brandSub.TextSize = 10
+	brandSub.TextXAlignment = Enum.TextXAlignment.Left
+	brandSub.BackgroundTransparency = 1
+	brandSub.Position = UDim2.new(0, 52, 0, 29)
+	brandSub.Size = UDim2.new(1, -58, 0, 14)
+	brandSub.Visible = not compact
+	brandSub.ZIndex = 9
+	brandSub.Parent = brand
+
+	local nav = Instance.new("ScrollingFrame")
+	nav.Name = "Nav"
+	nav.Position = UDim2.new(0, 0, 0, headerH)
+	nav.Size = UDim2.new(1, 0, 1, -(headerH + 90))
+	nav.BackgroundTransparency = 1
+	nav.BorderSizePixel = 0
+	nav.ScrollBarThickness = 0
+	nav.CanvasSize = UDim2.new(0, 0, 0, 0)
+	nav.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	nav.ZIndex = 8
+	nav.Parent = sidebar
+
+	local navLayout = Instance.new("UIListLayout")
+	navLayout.Padding = UDim.new(0, 4)
+	navLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	navLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	navLayout.Parent = nav
+
+	local navPad = Instance.new("UIPadding")
+	navPad.PaddingTop = UDim.new(0, 6)
+	navPad.PaddingBottom = UDim.new(0, 6)
+	navPad.PaddingLeft = UDim.new(0, 8)
+	navPad.PaddingRight = UDim.new(0, 8)
+	navPad.Parent = nav
+
+	local statusCard = Instance.new("Frame")
+	statusCard.Name = "Status"
+	statusCard.Size = UDim2.new(1, -16, 0, 74)
+	statusCard.Position = UDim2.new(0, 8, 1, -82)
+	statusCard.BackgroundColor3 = Theme.card
+	statusCard.BackgroundTransparency = 0.15
+	statusCard.BorderSizePixel = 0
+	statusCard.Visible = not compact
+	statusCard.ZIndex = 9
+	statusCard.Parent = sidebar
+	makeCorner(statusCard, 12)
+	makeStroke(statusCard, Theme.borderSoft, 1, 0.25)
+
+	local statusDot = Instance.new("Frame")
+	statusDot.Size = UDim2.new(0, 7, 0, 7)
+	statusDot.Position = UDim2.new(0, 12, 0, 14)
+	statusDot.BackgroundColor3 = Theme.success
+	statusDot.BorderSizePixel = 0
+	statusDot.ZIndex = 10
+	statusDot.Parent = statusCard
+	makeCorner(statusDot, 4)
+
+	local phaseLbl = Instance.new("TextLabel")
+	phaseLbl.Text = "Starting…"
+	phaseLbl.TextColor3 = Theme.text
+	phaseLbl.Font = FONT_SEMI
+	phaseLbl.TextSize = 12
+	phaseLbl.TextXAlignment = Enum.TextXAlignment.Left
+	phaseLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	phaseLbl.BackgroundTransparency = 1
+	phaseLbl.Position = UDim2.new(0, 26, 0, 8)
+	phaseLbl.Size = UDim2.new(1, -36, 0, 16)
+	phaseLbl.ZIndex = 10
+	phaseLbl.Parent = statusCard
+	guiRefs.phase = phaseLbl
+
+	statusLabel = Instance.new("TextLabel")
+	statusLabel.Text = "—"
+	statusLabel.TextColor3 = Theme.subtext
+	statusLabel.Font = FONT_REG
+	statusLabel.TextSize = 10
+	statusLabel.TextWrapped = true
+	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+	statusLabel.BackgroundTransparency = 1
+	statusLabel.Position = UDim2.new(0, 12, 0, 29)
+	statusLabel.Size = UDim2.new(1, -22, 0, 38)
+	statusLabel.ZIndex = 10
+	statusLabel.Parent = statusCard
+
+	-- ========================================================================
+	-- Main column
+	-- ========================================================================
+	local mainCol = Instance.new("Frame")
+	mainCol.Name = "MainCol"
+	mainCol.Position = UDim2.new(0, railW, 0, 0)
+	mainCol.Size = UDim2.new(1, -railW, 1, 0)
+	mainCol.BackgroundTransparency = 1
+	mainCol.ZIndex = 7
+	mainCol.Parent = main
+
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.new(1, 0, 0, headerH)
+	header.BackgroundTransparency = 1
+	header.ZIndex = 8
+	header.Parent = mainCol
+
+	local pageTitle = Instance.new("TextLabel")
+	pageTitle.Text = "Automation"
+	pageTitle.TextColor3 = Theme.text
+	pageTitle.Font = FONT_BOLD
+	pageTitle.TextSize = 18
+	pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pageTitle.BackgroundTransparency = 1
+	pageTitle.Position = UDim2.new(0, 20, 0, 8)
+	pageTitle.Size = UDim2.new(1, -150, 0, 22)
+	pageTitle.ZIndex = 9
+	pageTitle.Parent = header
+
+	local pageDesc = Instance.new("TextLabel")
+	pageDesc.Text = "Presets and modules"
+	pageDesc.TextColor3 = Theme.subtext
+	pageDesc.Font = FONT_REG
+	pageDesc.TextSize = 11
+	pageDesc.TextXAlignment = Enum.TextXAlignment.Left
+	pageDesc.TextTruncate = Enum.TextTruncate.AtEnd
+	pageDesc.BackgroundTransparency = 1
+	pageDesc.Position = UDim2.new(0, 20, 0, 31)
+	pageDesc.Size = UDim2.new(1, -150, 0, 14)
+	pageDesc.ZIndex = 9
+	pageDesc.Parent = header
+
+	local function windowBtn(iconName, hoverColor, posX)
+		local b = Instance.new("TextButton")
+		b.Text = ""
+		b.AutoButtonColor = false
+		b.BackgroundColor3 = Theme.card
+		b.BackgroundTransparency = 0.35
+		b.Size = UDim2.new(0, 30, 0, 30)
+		b.Position = UDim2.new(1, posX, 0, 13)
+		b.ZIndex = 9
+		b.Parent = header
+		makeCorner(b, 9)
+		local icon = makeIcon(b, iconName, 16, Theme.subtext, 10)
+		icon.Position = UDim2.new(0.5, -8, 0.5, -8)
+		b.MouseEnter:Connect(function()
+			b.BackgroundColor3 = hoverColor
+			b.BackgroundTransparency = 0.15
+			setIconColor(icon, Theme.text)
+		end)
+		b.MouseLeave:Connect(function()
+			b.BackgroundColor3 = Theme.card
+			b.BackgroundTransparency = 0.35
+			setIconColor(icon, Theme.subtext)
+		end)
+		return b
+	end
+	local minBtn = windowBtn("minus", Theme.cardHover, -72)
+	local closeBtn = windowBtn("x", Color3.fromRGB(70, 30, 38), -38)
+
+	-- Live stats strip
+	local statsBar = Instance.new("Frame")
+	statsBar.Name = "Stats"
+	statsBar.Position = UDim2.new(0, 0, 0, headerH)
+	statsBar.Size = UDim2.new(1, 0, 0, statsH)
+	statsBar.BackgroundTransparency = 1
+	statsBar.ZIndex = 8
+	statsBar.Parent = mainCol
+
+	local statsList = Instance.new("UIListLayout")
+	statsList.FillDirection = Enum.FillDirection.Horizontal
+	statsList.Padding = UDim.new(0, 8)
+	statsList.SortOrder = Enum.SortOrder.LayoutOrder
+	statsList.VerticalAlignment = Enum.VerticalAlignment.Top
+	statsList.Parent = statsBar
+
+	local statsPad = Instance.new("UIPadding")
+	statsPad.PaddingLeft = UDim.new(0, 20)
+	statsPad.PaddingRight = UDim.new(0, 20)
+	statsPad.PaddingTop = UDim.new(0, 0)
+	statsPad.PaddingBottom = UDim.new(0, 8)
+	statsPad.Parent = statsBar
+
+	local statDefs = {
+		{ key = "country",   label = "COUNTRY",   icon = "flag",               color = Theme.accent,   compactHidden = true },
+		{ key = "money",     label = "MONEY",     icon = "circle-dollar-sign", color = Theme.success },
+		{ key = "pp",        label = "POL. POWER", icon = "crown",              color = Theme.violet,   compactHidden = true },
+		{ key = "divisions", label = "DIVISIONS", icon = "shield",             color = Color3.fromRGB(251, 146, 60) },
+		{ key = "manpower",  label = "MANPOWER",  icon = "users",              color = Theme.accent2 },
+	}
+	local visibleStats = 0
+	for _, def in ipairs(statDefs) do
+		if not (compact and def.compactHidden) then visibleStats += 1 end
+	end
+	local statOrder = 0
+	for _, def in ipairs(statDefs) do
+		if not (compact and def.compactHidden) then
+			statOrder += 1
+			local tile = Instance.new("Frame")
+			tile.Name = "Stat_" .. def.key
+			tile.Size = UDim2.new(1 / visibleStats, -(40 + 8 * (visibleStats - 1)) / visibleStats, 1, 0)
+			tile.LayoutOrder = statOrder
+			tile.BackgroundColor3 = Theme.card
+			tile.BackgroundTransparency = 0.1
+			tile.BorderSizePixel = 0
+			tile.ZIndex = 9
+			tile.Parent = statsBar
+			makeCorner(tile, 12)
+			makeStroke(tile, Theme.borderSoft, 1, 0.25)
+
+			local icon = makeIcon(tile, def.icon, 15, def.color, 10)
+			icon.Position = UDim2.new(0, 12, 0, 11)
+
+			local l = Instance.new("TextLabel")
+			l.Text = def.label
+			l.TextColor3 = Theme.muted
+			l.Font = FONT_SEMI
+			l.TextSize = 9
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.BackgroundTransparency = 1
+			l.Position = UDim2.new(0, 34, 0, 11)
+			l.Size = UDim2.new(1, -42, 0, 12)
+			l.ZIndex = 10
+			l.Parent = tile
+
+			local v = Instance.new("TextLabel")
+			v.Text = "—"
+			v.TextColor3 = Theme.text
+			v.Font = FONT_BOLD
+			v.TextSize = 17
+			v.TextXAlignment = Enum.TextXAlignment.Left
+			v.TextTruncate = Enum.TextTruncate.AtEnd
+			v.BackgroundTransparency = 1
+			v.Position = UDim2.new(0, 12, 0, 26)
+			v.Size = UDim2.new(1, -20, 0, 22)
+			v.ZIndex = 10
+			v.Parent = tile
+			guiRefs[def.key] = v
+		end
+	end
+
+	local content = Instance.new("Frame")
+	content.Name = "Content"
+	content.Position = UDim2.new(0, 0, 0, headerH + statsH)
+	content.Size = UDim2.new(1, 0, 1, -(headerH + statsH))
+	content.BackgroundTransparency = 1
+	content.ZIndex = 8
+	content.Parent = mainCol
+
+	-- ========================================================================
+	-- Tabs
+	-- ========================================================================
+	local tabFrames = {}
+	local tabButtons = {}
+	local tabs = {
+		{ name = "Auto",      label = "Automation", icon = "zap",                title = "Automation",    desc = "Presets and modules" },
+		{ name = "General",   label = "General",    icon = "sliders-horizontal", title = "General",       desc = "Diplomacy, budget and war targets" },
+		{ name = "Economy",   label = "Economy",    icon = "factory",            title = "Economy",       desc = "Industry and production" },
+		{ name = "Military",  label = "Military",   icon = "swords",             title = "Military",      desc = "Army composition, navy and air" },
+		{ name = "Diplomacy", label = "Diplomacy",  icon = "handshake",          title = "Diplomacy",     desc = "Foreign policy and war preparation" },
+		{ name = "Config",    label = "Config",     icon = "settings-2",         title = "Configuration", desc = "Save, load and reset settings" },
+		{ name = "About",     label = "About",      icon = "info",               title = "About",         desc = "DeepSeek Hub V1" },
+	}
+
+	local function createTabFrame(name)
+		local sf = Instance.new("ScrollingFrame")
+		sf.Name = name
+		sf.Size = UDim2.new(1, 0, 1, 0)
+		sf.BackgroundTransparency = 1
+		sf.BorderSizePixel = 0
+		sf.ScrollBarThickness = 4
+		sf.ScrollBarImageColor3 = Theme.accent
+		sf.ScrollBarImageTransparency = 0.3
+		sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+		sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		sf.Visible = false
+		sf.ZIndex = 9
+		sf.Parent = content
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 10)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = sf
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 14)
+		pad.PaddingBottom = UDim.new(0, 20)
+		pad.PaddingLeft = UDim.new(0, 20)
+		pad.PaddingRight = UDim.new(0, 20)
+		pad.Parent = sf
+		tabFrames[name] = sf
+		return sf
+	end
+
+	for _, tab in ipairs(tabs) do createTabFrame(tab.name) end
+
+	local function selectTab(name)
+		for n, frame in pairs(tabFrames) do frame.Visible = (n == name) end
+		for n, data in pairs(tabButtons) do data.refresh(n == name) end
+		for _, tab in ipairs(tabs) do
+			if tab.name == name then
+				pageTitle.Text = tab.title
+				pageDesc.Text = tab.desc
+				break
+			end
+		end
+	end
+
+	for i, tab in ipairs(tabs) do
+		local btn = Instance.new("TextButton")
+		btn.Name = tab.name
+		btn.Size = compact and UDim2.new(0, 46, 0, 42) or UDim2.new(1, 0, 0, 40)
+		btn.BackgroundColor3 = Theme.cardHover
+		btn.BackgroundTransparency = 1
+		btn.AutoButtonColor = false
+		btn.Text = ""
+		btn.LayoutOrder = i
+		btn.ZIndex = 9
+		btn.Parent = nav
+		makeCorner(btn, 10)
+
+		local bar = Instance.new("Frame")
+		bar.Size = UDim2.new(0, 3, 0, 18)
+		bar.Position = UDim2.new(0, -1, 0.5, -9)
+		bar.BackgroundColor3 = Theme.accent
+		bar.BorderSizePixel = 0
+		bar.Visible = false
+		bar.ZIndex = 11
+		bar.Parent = btn
+		makeCorner(bar, 2)
+
+		local icon = makeIcon(btn, tab.icon, 18, Theme.subtext, 10)
+		icon.Position = compact and UDim2.new(0.5, -9, 0.5, -9) or UDim2.new(0, 11, 0.5, -9)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = tab.label
+		lbl.TextColor3 = Theme.subtext
+		lbl.Font = FONT_MED
+		lbl.TextSize = 13
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 38, 0, 0)
+		lbl.Size = UDim2.new(1, -46, 1, 0)
+		lbl.Visible = not compact
+		lbl.ZIndex = 10
+		lbl.Parent = btn
+
+		local hovered = false
+		local isActive = false
+		local function refresh(state)
+			isActive = state == true
+			bar.Visible = isActive
+			if isActive then
+				btn.BackgroundColor3 = Theme.navActive
+				btn.BackgroundTransparency = 0
+				lbl.TextColor3 = Theme.text
+				setIconColor(icon, Theme.accent2)
+			elseif hovered then
+				btn.BackgroundColor3 = Theme.cardHover
+				btn.BackgroundTransparency = 0.4
+				lbl.TextColor3 = Theme.text
+				setIconColor(icon, Theme.subtext)
+			else
+				btn.BackgroundTransparency = 1
+				lbl.TextColor3 = Theme.subtext
+				setIconColor(icon, Theme.subtext)
+			end
+		end
+		refresh(false)
+		btn.MouseEnter:Connect(function() hovered = true; refresh(isActive) end)
+		btn.MouseLeave:Connect(function() hovered = false; refresh(isActive) end)
+		btn.Activated:Connect(function() selectTab(tab.name) end)
+		tabButtons[tab.name] = { btn = btn, refresh = refresh }
+	end
+
+	-- ========================================================================
+	-- Control builders
+	-- ========================================================================
+	local function makeSection(parent, titleText, order)
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.new(1, 0, 0, 26)
+		frame.BackgroundTransparency = 1
+		frame.LayoutOrder = order
+		frame.ZIndex = 10
+		frame.Parent = parent
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = string.upper(titleText)
+		lbl.TextColor3 = Theme.muted
+		lbl.Font = FONT_SEMI
+		lbl.TextSize = 10
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 0, 0, 0)
+		lbl.Size = UDim2.new(1, 0, 0, 16)
+		lbl.ZIndex = 11
+		lbl.Parent = frame
+		local line = Instance.new("Frame")
+		line.Size = UDim2.new(1, 0, 0, 1)
+		line.Position = UDim2.new(0, 0, 1, -1)
+		line.BackgroundColor3 = Theme.borderSoft
+		line.BorderSizePixel = 0
+		line.ZIndex = 10
+		line.Parent = frame
+		return frame
+	end
+
+	local function makeToggle(parent, labelText, getter, setter, order)
+		local row = Instance.new("TextButton")
+		row.Text = ""
+		row.AutoButtonColor = false
+		row.Size = UDim2.new(1, 0, 0, 42)
+		row.BackgroundColor3 = Theme.card
+		row.BackgroundTransparency = 0.1
+		row.LayoutOrder = order
+		row.ZIndex = 10
+		row.Parent = parent
+		makeCorner(row, 10)
+		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = labelText
+		lbl.TextColor3 = Theme.text
+		lbl.Font = FONT_MED
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 12, 0, 0)
+		lbl.Size = UDim2.new(1, -64, 1, 0)
+		lbl.ZIndex = 11
+		lbl.Parent = row
+
+		local sw = Instance.new("Frame")
+		sw.Size = UDim2.new(0, 38, 0, 22)
+		sw.Position = UDim2.new(1, -50, 0.5, -11)
+		sw.BackgroundColor3 = Theme.track
+		sw.BorderSizePixel = 0
+		sw.ZIndex = 11
+		sw.Parent = row
+		makeCorner(sw, 11)
+
+		local knob = Instance.new("Frame")
+		knob.Size = UDim2.new(0, 16, 0, 16)
+		knob.Position = UDim2.new(0, 3, 0.5, -8)
+		knob.BackgroundColor3 = Theme.knob
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 12
+		knob.Parent = sw
+		makeCorner(knob, 8)
+
+		local on = false
+		local function apply(animate)
+			sw.BackgroundColor3 = on and Theme.accent or Theme.track
+			local goal = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+			if animate then
+				TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = goal }):Play()
+			else
+				knob.Position = goal
+			end
+		end
+		local function refresh()
+			on = getter() and true or false
+			apply(false)
+		end
+		refresh()
+
+		row.Activated:Connect(function()
+			on = not (getter() and true or false)
+			setter(on)
+			apply(true)
+			saveConfig()
+		end)
+		row.MouseEnter:Connect(function()
+			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundTransparency = 0.15
+			st.Transparency = 0.05
+		end)
+		row.MouseLeave:Connect(function()
+			row.BackgroundColor3 = Theme.card
+			row.BackgroundTransparency = 0.1
+			st.Transparency = 0.2
+		end)
+		controlRegistry[#controlRegistry + 1] = refresh
+	end
+
+	local function makeSlider(parent, labelText, minV, maxV, step, getter, setter, order, fmt)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 60)
+		row.BackgroundColor3 = Theme.card
+		row.BackgroundTransparency = 0.1
+		row.LayoutOrder = order
+		row.ZIndex = 10
+		row.Parent = parent
+		makeCorner(row, 10)
+		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = labelText
+		lbl.TextColor3 = Theme.text
+		lbl.Font = FONT_MED
+		lbl.TextSize = 13
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 14, 0, 10)
+		lbl.Size = UDim2.new(1, -110, 0, 18)
+		lbl.ZIndex = 11
+		lbl.Parent = row
+
+		local val = Instance.new("TextLabel")
+		val.TextColor3 = Theme.accent2
+		val.Font = FONT_SEMI
+		val.TextSize = 12
+		val.TextXAlignment = Enum.TextXAlignment.Right
+		val.BackgroundTransparency = 1
+		val.Position = UDim2.new(1, -104, 0, 10)
+		val.Size = UDim2.new(0, 90, 0, 18)
+		val.ZIndex = 11
+		val.Parent = row
+
+		local track = Instance.new("Frame")
+		track.Size = UDim2.new(1, -28, 0, 5)
+		track.Position = UDim2.new(0, 14, 0, 40)
+		track.BackgroundColor3 = Theme.track
+		track.BorderSizePixel = 0
+		track.ZIndex = 11
+		track.Parent = row
+		makeCorner(track, 2.5)
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(0, 0, 1, 0)
+		fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		fill.BorderSizePixel = 0
+		fill.ZIndex = 12
+		fill.Parent = track
+		makeCorner(fill, 2.5)
+		makeGradient(fill, Theme.accent, Theme.violet, 0)
+
+		local knob = Instance.new("Frame")
+		knob.Size = UDim2.new(0, 14, 0, 14)
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.Position = UDim2.new(0, 0, 0.5, 0)
+		knob.BackgroundColor3 = Theme.knob
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 13
+		knob.Parent = track
+		makeCorner(knob, 7)
+		local knobStroke = makeStroke(knob, Theme.accent, 2, 0)
+
+		local function refresh()
+			local v = getter()
+			local a = math.clamp((v - minV) / math.max(1e-6, (maxV - minV)), 0, 1)
+			fill.Size = UDim2.new(a, 0, 1, 0)
+			knob.Position = UDim2.new(a, 0, 0.5, 0)
+			val.Text = fmt and fmt(v) or tostring(v)
+		end
+		refresh()
+
+		local dragging = false
+		local function updateFromX(x)
+			local abs = track.AbsolutePosition
+			local size = track.AbsoluteSize
+			local a = math.clamp((x - abs.X) / math.max(1, size.X), 0, 1)
+			local v = minV + a * (maxV - minV)
+			v = math.floor(v / step + 0.5) * step
+			v = math.clamp(v, minV, maxV)
+			setter(v)
+			refresh()
+		end
+		row.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				updateFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+				updateFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+				dragging = false
+				saveConfig()
+			end
+		end)
+		row.MouseEnter:Connect(function()
+			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundTransparency = 0.15
+			st.Transparency = 0.05
+			knobStroke.Transparency = 0
+		end)
+		row.MouseLeave:Connect(function()
+			row.BackgroundColor3 = Theme.card
+			row.BackgroundTransparency = 0.1
+			st.Transparency = 0.2
+		end)
+		controlRegistry[#controlRegistry + 1] = refresh
+	end
+
+	local function makeSelector(parent, labelText, optionsGetter, getter, setter, order)
+		local row = Instance.new("TextButton")
+		row.Text = ""
+		row.Size = UDim2.new(1, 0, 0, 60)
+		row.BackgroundColor3 = Theme.card
+		row.BackgroundTransparency = 0.1
+		row.AutoButtonColor = false
+		row.LayoutOrder = order
+		row.ZIndex = 10
+		row.Parent = parent
+		makeCorner(row, 10)
+		local st = makeStroke(row, Theme.borderSoft, 1, 0.2)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = labelText
+		lbl.TextColor3 = Theme.text
+		lbl.Font = FONT_MED
+		lbl.TextSize = 13
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 14, 0, 8)
+		lbl.Size = UDim2.new(1, -28, 0, 18)
+		lbl.ZIndex = 11
+		lbl.Parent = row
+
+		local box = Instance.new("Frame")
+		box.BackgroundColor3 = Theme.track
+		box.BorderSizePixel = 0
+		box.Position = UDim2.new(0, 14, 0, 31)
+		box.Size = UDim2.new(1, -28, 0, 22)
+		box.ZIndex = 11
+		box.Parent = row
+		makeCorner(box, 7)
+
+		local val = Instance.new("TextLabel")
+		val.TextColor3 = Theme.accent2
+		val.Font = FONT_SEMI
+		val.TextSize = 13
+		val.TextXAlignment = Enum.TextXAlignment.Left
+		val.TextTruncate = Enum.TextTruncate.AtEnd
+		val.BackgroundTransparency = 1
+		val.Position = UDim2.new(0, 10, 0, 0)
+		val.Size = UDim2.new(1, -32, 1, 0)
+		val.ZIndex = 12
+		val.Parent = box
+
+		local chevron = Instance.new("TextLabel")
+		chevron.Text = "▾"
+		chevron.TextColor3 = Theme.subtext
+		chevron.Font = FONT_BOLD
+		chevron.TextSize = 13
+		chevron.TextXAlignment = Enum.TextXAlignment.Center
+		chevron.BackgroundTransparency = 1
+		chevron.Position = UDim2.new(1, -24, 0, 0)
+		chevron.Size = UDim2.new(0, 18, 1, 0)
+		chevron.ZIndex = 12
+		chevron.Parent = box
+
+		local function refresh()
+			local cur = getter()
+			val.Text = (cur == nil or cur == "") and "Auto" or tostring(cur)
+		end
+		refresh()
+
+		local picker, pickerRebuild, searchBox = nil, nil, nil
+		local function closePicker()
+			if picker then picker.Visible = false end
+		end
+		local function openPicker()
+			if not picker then
+				picker = Instance.new("Frame")
+				picker.Name = "CountryPicker"
+				picker.Size = UDim2.new(1, 0, 1, 0)
+				picker.BackgroundTransparency = 1
+				picker.ZIndex = 200
+				picker.Parent = screenGui
+
+				local dim = Instance.new("TextButton")
+				dim.Text = ""
+				dim.AutoButtonColor = false
+				dim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+				dim.BackgroundTransparency = 0.45
+				dim.BorderSizePixel = 0
+				dim.Size = UDim2.new(1, 0, 1, 0)
+				dim.ZIndex = 200
+				dim.Parent = picker
+				dim.Activated:Connect(closePicker)
+
+				local card = Instance.new("Frame")
+				card.Active = true
+				card.AnchorPoint = Vector2.new(0.5, 0.5)
+				card.Position = UDim2.new(0.5, 0, 0.5, 0)
+				local cw = compact and math.max(240, viewport.X - 28) or 420
+				local ch = compact and math.max(260, math.min(viewport.Y - 48, 520)) or 460
+				card.Size = UDim2.new(0, math.min(cw, 520), 0, ch)
+				card.BackgroundColor3 = Color3.fromRGB(15, 19, 30)
+				card.BorderSizePixel = 0
+				card.ZIndex = 201
+				card.Parent = picker
+				makeCorner(card, 14)
+				makeStroke(card, Theme.border, 1, 0.1)
+				makeGradient(card, Color3.fromRGB(17, 22, 35), Color3.fromRGB(9, 12, 19), 115)
+
+				local title = Instance.new("TextLabel")
+				title.Text = labelText
+				title.Font = FONT_BOLD
+				title.TextSize = 15
+				title.TextColor3 = Theme.text
+				title.TextXAlignment = Enum.TextXAlignment.Left
+				title.BackgroundTransparency = 1
+				title.Position = UDim2.new(0, 16, 0, 12)
+				title.Size = UDim2.new(1, -64, 0, 20)
+				title.ZIndex = 202
+				title.Parent = card
+
+				local closeB = Instance.new("TextButton")
+				closeB.Text = "×"
+				closeB.Font = FONT_BOLD
+				closeB.TextSize = 18
+				closeB.TextColor3 = Theme.subtext
+				closeB.BackgroundColor3 = Theme.card
+				closeB.BorderSizePixel = 0
+				closeB.AutoButtonColor = false
+				closeB.Position = UDim2.new(1, -42, 0, 10)
+				closeB.Size = UDim2.new(0, 30, 0, 30)
+				closeB.ZIndex = 203
+				closeB.Parent = card
+				makeCorner(closeB, 8)
+				closeB.Activated:Connect(closePicker)
+
+				searchBox = Instance.new("TextBox")
+				searchBox.Text = ""
+				searchBox.PlaceholderText = "Search country..."
+				searchBox.ClearTextOnFocus = false
+				searchBox.Font = FONT_REG
+				searchBox.TextSize = 13
+				searchBox.TextColor3 = Theme.text
+				searchBox.PlaceholderColor3 = Theme.muted
+				searchBox.TextXAlignment = Enum.TextXAlignment.Left
+				searchBox.BackgroundColor3 = Theme.track
+				searchBox.BorderSizePixel = 0
+				searchBox.Position = UDim2.new(0, 16, 0, 44)
+				searchBox.Size = UDim2.new(1, -32, 0, 32)
+				searchBox.ZIndex = 203
+				searchBox.Parent = card
+				makeCorner(searchBox, 8)
+				local pad = Instance.new("UIPadding")
+				pad.PaddingLeft = UDim.new(0, 10)
+				pad.PaddingRight = UDim.new(0, 10)
+				pad.Parent = searchBox
+
+				local list = Instance.new("ScrollingFrame")
+				list.Position = UDim2.new(0, 16, 0, 86)
+				list.Size = UDim2.new(1, -32, 1, -102)
+				list.BackgroundTransparency = 1
+				list.BorderSizePixel = 0
+				list.ScrollBarThickness = 4
+				list.ScrollBarImageColor3 = Theme.accent
+				list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+				list.CanvasSize = UDim2.new(0, 0, 0, 0)
+				list.ZIndex = 203
+				list.Parent = card
+				local ll = Instance.new("UIListLayout")
+				ll.Padding = UDim.new(0, 6)
+				ll.SortOrder = Enum.SortOrder.LayoutOrder
+				ll.Parent = list
+
+				local rows = {}
+				local function rebuild()
+					for _, r in ipairs(rows) do r:Destroy() end
+					rows = {}
+					local query = string.lower(searchBox.Text or "")
+					local options = optionsGetter()
+					if type(options) ~= "table" then options = { "Auto" } end
+					local cur = getter()
+					local curName = (cur == nil or cur == "") and "Auto" or tostring(cur)
+					local idx = 0
+					for _, name in ipairs(options) do
+						if query == "" or string.find(string.lower(name), query, 1, true) ~= nil then
+							idx += 1
+							local selected = (name == curName)
+							local rb = Instance.new("TextButton")
+							rb.Text = ""
+							rb.LayoutOrder = idx
+							rb.Size = UDim2.new(1, -8, 0, 36)
+							rb.BackgroundColor3 = selected and Theme.navActive or Theme.card
+							rb.BackgroundTransparency = 0.08
+							rb.AutoButtonColor = false
+							rb.ZIndex = 204
+							rb.Parent = list
+							makeCorner(rb, 8)
+							local rl = Instance.new("TextLabel")
+							rl.Text = name
+							rl.Font = selected and FONT_SEMI or FONT_MED
+							rl.TextSize = 13
+							rl.TextColor3 = selected and Theme.accent2 or Theme.text
+							rl.TextXAlignment = Enum.TextXAlignment.Left
+							rl.TextTruncate = Enum.TextTruncate.AtEnd
+							rl.BackgroundTransparency = 1
+							rl.Position = UDim2.new(0, 12, 0, 0)
+							rl.Size = UDim2.new(1, -24, 1, 0)
+							rl.ZIndex = 205
+							rl.Parent = rb
+							rb.Activated:Connect(function()
+								if name == "Auto" then setter("") else setter(name) end
+								refresh()
+								saveConfig()
+								closePicker()
+							end)
+							rows[#rows + 1] = rb
+						end
+					end
+					if #rows == 0 then
+						local empty = Instance.new("TextLabel")
+						empty.Text = "No countries found"
+						empty.Font = FONT_REG
+						empty.TextSize = 12
+						empty.TextColor3 = Theme.muted
+						empty.BackgroundTransparency = 1
+						empty.Size = UDim2.new(1, -8, 0, 32)
+						empty.LayoutOrder = 1
+						empty.ZIndex = 204
+						empty.Parent = list
+						rows[1] = empty
+					end
+					pcall(function() list.CanvasPosition = Vector2.new(0, 0) end)
+				end
+				pickerRebuild = rebuild
+				searchBox:GetPropertyChangedSignal("Text"):Connect(function() rebuild() end)
+			end
+			picker.Parent = screenGui
+			picker.Visible = true
+			if searchBox then searchBox.Text = "" end
+			if pickerRebuild then pickerRebuild() end
+			pcall(function() searchBox:CaptureFocus() end)
+		end
+
+		row.Activated:Connect(function()
+			if picker and picker.Visible then closePicker() else openPicker() end
+		end)
+		row.MouseEnter:Connect(function()
+			row.BackgroundColor3 = Theme.cardHover
+			row.BackgroundTransparency = 0.15
+			st.Transparency = 0.05
+		end)
+		row.MouseLeave:Connect(function()
+			row.BackgroundColor3 = Theme.card
+			row.BackgroundTransparency = 0.1
+			st.Transparency = 0.2
+		end)
+		controlRegistry[#controlRegistry + 1] = refresh
+	end
+
+	local function makeButton(parent, labelText, iconName, primary, onClick, order)
+		local b = Instance.new("TextButton")
+		b.Text = ""
+		b.Size = UDim2.new(1, 0, 0, 42)
+		b.LayoutOrder = order
+		b.BackgroundColor3 = primary and Color3.fromRGB(255, 255, 255) or Theme.card
+		b.BackgroundTransparency = 0.08
+		b.AutoButtonColor = false
+		b.ZIndex = 11
+		b.Parent = parent
+		makeCorner(b, 10)
+		local st = makeStroke(b, primary and Theme.accent or Theme.borderSoft, 1, primary and 0.2 or 0.2)
+		if primary then makeGradient(b, Theme.accent, Theme.violet, 20) end
+
+		local icon = makeIcon(b, iconName, 16, primary and Color3.fromRGB(255, 255, 255) or Theme.subtext, 12)
+		icon.Position = UDim2.new(0, 14, 0.5, -8)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = labelText
+		lbl.TextColor3 = Theme.text
+		lbl.Font = FONT_SEMI
+		lbl.TextSize = 13
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.new(0, 40, 0, 0)
+		lbl.Size = UDim2.new(1, -52, 1, 0)
+		lbl.ZIndex = 12
+		lbl.Parent = b
+
+		b.MouseEnter:Connect(function()
+			b.BackgroundTransparency = 0
+			st.Transparency = 0
+		end)
+		b.MouseLeave:Connect(function()
+			b.BackgroundTransparency = 0.08
+			st.Transparency = 0.2
+		end)
+		b.Activated:Connect(function()
+			local msg = onClick()
+			if type(msg) == "string" and msg ~= "" then
+				lbl.Text = msg
+				task.delay(1.3, function()
+					if b.Parent then lbl.Text = labelText end
+				end)
+			end
+		end)
+		return b
+	end
+
+	local function makeInfoCard(parent, iconName, titleText, bodyText, order)
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 0)
+		card.AutomaticSize = Enum.AutomaticSize.Y
+		card.BackgroundColor3 = Theme.card
+		card.BackgroundTransparency = 0.1
+		card.LayoutOrder = order
+		card.ZIndex = 10
+		card.Parent = parent
+		makeCorner(card, 12)
+		makeStroke(card, Theme.borderSoft, 1, 0.2)
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 14)
+		pad.PaddingBottom = UDim.new(0, 14)
+		pad.PaddingLeft = UDim.new(0, 14)
+		pad.PaddingRight = UDim.new(0, 14)
+		pad.Parent = card
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 8)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = card
+
+		local head = Instance.new("Frame")
+		head.Size = UDim2.new(1, 0, 0, 20)
+		head.BackgroundTransparency = 1
+		head.LayoutOrder = 1
+		head.ZIndex = 11
+		head.Parent = card
+
+		local icon = makeIcon(head, iconName, 16, Theme.accent2, 12)
+		icon.Position = UDim2.new(0, 0, 0.5, -8)
+
+		local t = Instance.new("TextLabel")
+		t.Text = titleText
+		t.Font = FONT_SEMI
+		t.TextSize = 13
+		t.TextColor3 = Theme.text
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.BackgroundTransparency = 1
+		t.Position = UDim2.new(0, 24, 0, 0)
+		t.Size = UDim2.new(1, -24, 1, 0)
+		t.ZIndex = 12
+		t.Parent = head
+
+		local bodyLbl = Instance.new("TextLabel")
+		bodyLbl.Text = bodyText
+		bodyLbl.Font = FONT_REG
+		bodyLbl.TextSize = 12
+		bodyLbl.TextColor3 = Theme.subtext
+		bodyLbl.TextWrapped = true
+		bodyLbl.TextXAlignment = Enum.TextXAlignment.Left
+		bodyLbl.TextYAlignment = Enum.TextYAlignment.Top
+		bodyLbl.BackgroundTransparency = 1
+		bodyLbl.Size = UDim2.new(1, 0, 0, 0)
+		bodyLbl.AutomaticSize = Enum.AutomaticSize.Y
+		bodyLbl.LayoutOrder = 2
+		bodyLbl.ZIndex = 11
+		bodyLbl.Parent = card
+		return card
+	end
+
+	-- ========================================================================
+	-- Tab: Automation
+	-- ========================================================================
+	local autoTab = tabFrames.Auto
+	local autoOrder = 0
+	local function nextAuto() autoOrder += 1; return autoOrder end
+
+	makeSection(autoTab, "Presets", nextAuto())
+	local presetDefs = {
+		{ name = "Classic",    title = "Classic",    desc = "Balanced growth",  icon = "scale" },
+		{ name = "Normal",     title = "Normal",     desc = "All-round setup",  icon = "sliders-horizontal" },
+		{ name = "Aggressive", title = "Aggressive", desc = "Total war",        icon = "flame" },
+		{ name = "Money",      title = "Money",      desc = "Economy first",    icon = "coins" },
+		{ name = "Naval",      title = "Naval",      desc = "Fleet & landings", icon = "shield" },
+	}
+	local presetCols = compact and 1 or 2
+	local presetRow = Instance.new("Frame")
+	presetRow.BackgroundTransparency = 1
+	presetRow.LayoutOrder = nextAuto()
+	presetRow.ZIndex = 10
+	presetRow.Parent = autoTab
+	local presetLayout = Instance.new("UIGridLayout")
+	presetLayout.CellSize = UDim2.new(1 / presetCols, -8 * (presetCols - 1) / presetCols, 0, 56)
+	presetLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+	presetLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	presetLayout.Parent = presetRow
+	local presetRows = math.ceil(#presetDefs / presetCols)
+	presetRow.Size = UDim2.new(1, 0, 0, presetRows * 56 + (presetRows - 1) * 8)
+	for i, p in ipairs(presetDefs) do
+		local b = Instance.new("TextButton")
+		b.Text = ""
+		b.LayoutOrder = i
+		b.BackgroundColor3 = Theme.card
+		b.BackgroundTransparency = 0.1
+		b.AutoButtonColor = false
+		b.ZIndex = 11
+		b.Parent = presetRow
+		makeCorner(b, 12)
+		local st = makeStroke(b, Theme.borderSoft, 1, 0.2)
+		local grad = makeGradient(b, Theme.accent, Theme.violet, 20)
+		grad.Enabled = false
+
+		local icon = makeIcon(b, p.icon, 18, Theme.subtext, 12)
+		icon.Position = UDim2.new(0, 12, 0, 10)
+
+		local t = Instance.new("TextLabel")
+		t.Text = p.title
+		t.Font = FONT_BOLD
+		t.TextSize = compact and 11 or 13
+		t.TextColor3 = Theme.text
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.BackgroundTransparency = 1
+		t.Position = UDim2.new(0, 38, 0, 7)
+		t.Size = UDim2.new(1, -46, 0, 16)
+		t.ZIndex = 12
+		t.Parent = b
+
+		local d = Instance.new("TextLabel")
+		d.Text = p.desc
+		d.Font = FONT_REG
+		d.TextSize = compact and 9 or 10
+		d.TextColor3 = Theme.muted
+		d.TextXAlignment = Enum.TextXAlignment.Left
+		d.TextTruncate = Enum.TextTruncate.AtEnd
+		d.BackgroundTransparency = 1
+		d.Position = UDim2.new(0, 12, 0, 31)
+		d.Size = UDim2.new(1, -20, 0, 14)
+		d.ZIndex = 12
+		d.Parent = b
+
+		local hovered = false
+		local function refresh()
+			local active = Config.Preset == p.name
+			local custom = type(Config.PresetValues) == "table" and Config.PresetValues[p.name] or nil
+			d.Text = (type(custom) == "table" and next(custom) ~= nil) and (p.desc .. " · edited") or p.desc
+			grad.Enabled = active
+			if active then
+				b.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+				b.BackgroundTransparency = 0.84
+				st.Color = Theme.accent
+				st.Transparency = 0.25
+				t.TextColor3 = Color3.fromRGB(255, 255, 255)
+				d.TextColor3 = Theme.accent2
+				setIconColor(icon, Color3.fromRGB(255, 255, 255))
+			else
+				b.BackgroundColor3 = hovered and Theme.cardHover or Theme.card
+				b.BackgroundTransparency = 0.1
+				st.Color = Theme.borderSoft
+				st.Transparency = 0.2
+				t.TextColor3 = Theme.text
+				d.TextColor3 = Theme.muted
+				setIconColor(icon, Theme.subtext)
+			end
+		end
+		refresh()
+		b.MouseEnter:Connect(function() hovered = true; refresh() end)
+		b.MouseLeave:Connect(function() hovered = false; refresh() end)
+		b.Activated:Connect(function()
+			Config.Preset = p.name
+			local preset = getPresetValues(p.name)
+			for k, v in pairs(preset) do Config[k] = v end
+			for _, fn in pairs(controlRegistry) do pcall(fn) end
+			saveConfig()
+		end)
+		controlRegistry[#controlRegistry + 1] = refresh
+		presetCardRefreshers[#presetCardRefreshers + 1] = refresh
+	end
+
+	makeInfoCard(autoTab, "sliders-horizontal", "Editable presets", "Tap a preset to apply all of its settings at once. Each preset remembers your edits: change any slider or switch while it is active and the change is saved into that preset — tap the preset again and your customized version comes back. Reset preset edits in Config restores the defaults.", nextAuto())
+
+	makeSection(autoTab, "Modules", nextAuto())
+	local gridCols = compact and 1 or 2
+	local toggleGrid = Instance.new("Frame")
+	toggleGrid.BackgroundTransparency = 1
+	toggleGrid.LayoutOrder = nextAuto()
+	toggleGrid.ZIndex = 10
+	toggleGrid.Parent = autoTab
+	local gridLayout = Instance.new("UIGridLayout")
+	gridLayout.CellSize = UDim2.new(1 / gridCols, -8 * (gridCols - 1) / gridCols, 0, 42)
+	gridLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	gridLayout.Parent = toggleGrid
+	local toggleDefs = {
+		{ "Auto Country", "AutoCountry" },
+		{ "Auto Production", "AutoProduction" },
+		{ "Auto Research", "AutoResearch" },
+		{ "Auto Government", "AutoGovernment" },
+		{ "Auto Policies", "AutoPolicies" },
+		{ "Auto Stability", "AutoStability" },
+		{ "Auto Diplomacy", "AutoDiplomacy" },
+		{ "Auto Army", "AutoArmy" },
+		{ "Auto Army Groups", "AutoArmyGroups" },
+		{ "Auto Cities", "AutoCities" },
+		{ "Auto Operations", "AutoOperations" },
+		{ "Auto Generals", "AutoGenerals" },
+		{ "Auto Navy", "AutoNavy" },
+		{ "Auto Fleets", "AutoFleets" },
+		{ "Auto Airforce", "AutoAirforce" },
+		{ "Auto Tile Projects", "AutoTileProjects" },
+		{ "Auto Strikes", "AutoStrikes" },
+		{ "Auto Missiles", "AutoMissiles" },
+		{ "Auto Daily", "AutoDaily" },
+		{ "Auto Alliance", "AutoAlliance" },
+		{ "Auto Defend Coast", "AutoDefendCoast" },
+		{ "Auto Hunt Fleets", "AutoHuntFleets" },
+		{ "Auto Save Research", "AutoSaveResearch" },
+	}
+	local toggleRows = math.ceil(#toggleDefs / gridCols)
+	toggleGrid.Size = UDim2.new(1, 0, 0, toggleRows * 42 + (toggleRows - 1) * 8)
+	for i, item in ipairs(toggleDefs) do
+		local key = item[2]
+		makeToggle(toggleGrid, item[1], function() return Config[key] end, function(v) Config[key] = v end, i)
+	end
+
+	-- ========================================================================
+	-- Tab: General
+	-- ========================================================================
+	local genTab = tabFrames.General
+	local genOrder = 0
+	local function nextGen() genOrder += 1; return genOrder end
+
+	makeSection(genTab, "Diplomacy & Budget", nextGen())
+	makeSlider(genTab, "Aggression", 0, 100, 1, function() return Config.Aggression end, function(v) Config.Aggression = v end, nextGen(), function(v) return tostring(math.floor(v + 0.5)) end)
+	makeSlider(genTab, "Reserve Money", 0, 200000, 5000, function() return Config.ReserveMoney end, function(v) Config.ReserveMoney = v end, nextGen(), function(v) return "$" .. fmtShort(v) end)
+	makeSlider(genTab, "Target Daily Profit", 0, 5000, 100, function() return Config.MoneyMargin end, function(v) Config.MoneyMargin = v end, nextGen(), function(v) return "+$" .. fmtShort(v) end)
+	makeSlider(genTab, "Army Budget Share", 0, 100, 1, function() return Config.ArmyBudgetShare end, function(v) Config.ArmyBudgetShare = v end, nextGen(), pctText)
+	makeSlider(genTab, "Research Share", 0, 100, 1, function() return Config.ResearchShare end, function(v) Config.ResearchShare = v end, nextGen(), pctText)
+	makeSlider(genTab, "War Target Threshold", 0, 100, 1, function() return Config.WarTargetThreshold end, function(v) Config.WarTargetThreshold = v end, nextGen(), function(v) return tostring(math.floor(v + 0.5)) end)
+
+	-- ========================================================================
+	-- Tab: Economy
+	-- ========================================================================
+	local ecoTab = tabFrames.Economy
+	local ecoOrder = 0
+	local function nextEco() ecoOrder += 1; return ecoOrder end
+
+	makeSection(ecoTab, "Industry", nextEco())
+	makeSlider(ecoTab, "Factory Share", 0, 100, 1, function() return Config.FactoryShare end, function(v) Config.FactoryShare = v end, nextEco(), pctText)
+	makeToggle(ecoTab, "Use Custom Production", function() return Config.UseCustomProduction end, function(v) Config.UseCustomProduction = v end, nextEco())
+	makeSlider(ecoTab, "Infantry Equipment", 0, 100, 1, function() return Config.ProdInfantry end, function(v) Config.ProdInfantry = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Tank Parts", 0, 100, 1, function() return Config.ProdTank end, function(v) Config.ProdTank = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Anti-Tank", 0, 100, 1, function() return Config.ProdAntiTank end, function(v) Config.ProdAntiTank = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Fuel", 0, 100, 1, function() return Config.ProdFuel end, function(v) Config.ProdFuel = v end, nextEco(), pctText)
+	makeSlider(ecoTab, "Consumer Goods", 0, 100, 1, function() return Config.ProdConsumer end, function(v) Config.ProdConsumer = v end, nextEco(), pctText)
+
+	-- ========================================================================
+	-- Tab: Military
+	-- ========================================================================
+	local milTab = tabFrames.Military
+	local milOrder = 0
+	local function nextMil() milOrder += 1; return milOrder end
+
+	makeSection(milTab, "Army Composition", nextMil())
+	makeSlider(milTab, "Infantry Ratio", 0, 100, 1, function() return Config.RatioInfantry end, function(v) Config.RatioInfantry = v end, nextMil(), pctText)
+	makeSlider(milTab, "Tank Ratio", 0, 100, 1, function() return Config.RatioTanks end, function(v) Config.RatioTanks = v end, nextMil(), pctText)
+	makeSlider(milTab, "Anti-Tank Ratio", 0, 100, 1, function() return Config.RatioAntiTank end, function(v) Config.RatioAntiTank = v end, nextMil(), pctText)
+	makeSection(milTab, "Navy & Air", nextMil())
+	makeSlider(milTab, "Navy Share", 0, 100, 1, function() return Config.NavyShare end, function(v) Config.NavyShare = v end, nextMil(), pctText)
+	makeSlider(milTab, "Air Share", 0, 100, 1, function() return Config.AirShare end, function(v) Config.AirShare = v end, nextMil(), pctText)
+	makeInfoCard(milTab, "swords", "Division Behavior", "Every ready division attacks an enemy tile or unit next to it — from any tile it stands on. Without an enemy nearby it takes one step along the shortest land route to the nearest front. A division that is already moving is re-routed the moment an enemy appears next to it or a better target shows up.", nextMil())
+
+	-- ========================================================================
+	-- Tab: Diplomacy
+	-- ========================================================================
+	local dipTab = tabFrames.Diplomacy
+	local dipOrder = 0
+	local function nextDip() dipOrder += 1; return dipOrder end
+
+	makeSection(dipTab, "War Target", nextDip())
+	makeSelector(dipTab, "Attack country", function()
+		local options = { "Auto" }
+		local me = getMyCountry()
+		local list = {}
+		for name, obj in pairs(countryByName) do
+			if obj and getAttr(obj, "isDead") ~= true and (not me or name ~= me.Name) then list[#list + 1] = name end
+		end
+		table.sort(list)
+		for _, name in ipairs(list) do options[#options + 1] = name end
+		return options
+	end, function() return Config.TargetCountry end, function(v) Config.TargetCountry = v end, nextDip())
+	makeInfoCard(dipTab, "swords", "How the War Target works", "Tap Attack country to open the country list and use the search box to find a country quickly (or leave Auto). The bot justifies war on it, builds up its divisions until the army is stronger than the target, lines divisions up on the target's border and builds forts there. When the justification is ready and the army is big enough it declares war and attacks.", nextDip())
+	makeInfoCard(dipTab, "handshake", "Automated Diplomacy", "• Justifies wars and declares them as soon as the justification is ready\n• Accepts alliance offers and calls allies to war\n• Sends peace offers when losing\n• Forms countries when requirements are met\n• Runs operations: propaganda, party funding, coups", nextDip())
+	makeInfoCard(dipTab, "flag", "War Preparation", "As soon as a war justification starts, divisions march to the target's border and line up evenly across border tiles. Border forts are built there too and army production is boosted. When war is declared, every division is already in position and attacks on the first tick.", nextDip())
+
+	-- ========================================================================
+	-- Tab: Config
+	-- ========================================================================
+	local cfgTab = tabFrames.Config
+	local cfgOrder = 0
+	local function nextCfg() cfgOrder += 1; return cfgOrder end
+
+	makeSection(cfgTab, "Configuration", nextCfg())
+	makeButton(cfgTab, "Save config", "save", true, function()
+		if saveConfig() then return "Saved" end
+		return "No file access"
+	end, nextCfg())
+	makeButton(cfgTab, "Load config", "folder-open", false, function()
+		if loadConfig() then return "Loaded" end
+		return "File not found"
+	end, nextCfg())
+	makeButton(cfgTab, "Reset to preset", "rotate-ccw", false, function()
+		local preset = getPresetValues(Config.Preset)
+		for k, v in pairs(preset) do Config[k] = v end
+		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		saveConfig()
+		return "Reset done"
+	end, nextCfg())
+	makeButton(cfgTab, "Reset preset edits", "rotate-ccw", false, function()
+		Config.PresetValues = {}
+		for k, v in pairs(CONFIG_DEFAULTS) do
+			if k ~= "Preset" and k ~= "PresetValues" and k ~= "TargetCountry" then Config[k] = v end
+		end
+		local preset = getPresetValues(Config.Preset)
+		for k, v in pairs(preset) do Config[k] = v end
+		for _, fn in pairs(controlRegistry) do pcall(fn) end
+		saveConfig()
+		return "Presets reset"
+	end, nextCfg())
+	makeInfoCard(cfgTab, "settings-2", "Config File", "Settings are stored in DeepSeekHubConfig.json and loaded automatically on the next launch.", nextCfg())
+
+	-- ========================================================================
+	-- Tab: About
+	-- ========================================================================
+	local aboutTab = tabFrames.About
+	local aboutOrder = 0
+	local function nextAbout() aboutOrder += 1; return aboutOrder end
+
+	makeInfoCard(aboutTab, "info", "DeepSeek Hub V1", "Autonomous assistant for Conquer The World.\n\n• Auto country selection, economy, research, laws and stability\n• Army: recruitment, groups, generals and manual division control\n• Navy, fleets, airforce, strikes and missiles\n• Diplomacy, operations and daily reward", nextAbout())
+	makeInfoCard(aboutTab, "zap", "What's new in V1", "• Reactive coast defence: when an enemy fleet with loaded transports reaches our coast, the nearest healthy divisions rush to the beach tile and hold it\n• Auto tab presets are now a grid with five ready-made setups: Classic, Normal (all-round), Aggressive, Money and Naval (fleet & landings) — one tap applies everything\n• Every setting stays editable in the tabs, and new reaction switches let you choose what the bot does automatically: Auto Defend Coast, Auto Hunt Fleets, Auto Save Research\n• Debug string shows react=coast:<tile>x<N> while defenders are responding to a landing\n• Presets are editable: change any slider or switch while a preset is active and that preset remembers it — Reset preset edits in Config restores the defaults\n• War Target is chosen from a country list with search: tap Attack country, type a name, tap the country", nextAbout())
+	makeInfoCard(aboutTab, "shield", "Credits", "Icons by Lucide (lucide.dev) — ISC License, free for personal and commercial use, no attribution required.\n\nDeepSeek Hub V1 · AutoGame for Conquer The World", nextAbout())
+
+	TweenService:Create(statusDot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
+
+	selectTab("Auto")
+
+	-- ========================================================================
+	-- Window controls: collapse into a draggable mini bar, expand, drag
+	-- (mouse + touch, clamped to the screen on any device)
+	-- ========================================================================
+	local PILL_W = math.clamp(viewport.X - 48, 190, 232)
+	local PILL_H = 48
+	local pill = Instance.new("Frame")
+	pill.Name = "MiniBar"
+	pill.Active = true
+	pill.Size = UDim2.new(0, PILL_W, 0, PILL_H)
+	pill.Position = host.Position
+	pill.BackgroundColor3 = Color3.fromRGB(15, 19, 30)
+	pill.BackgroundTransparency = 0.04
+	pill.BorderSizePixel = 0
+	pill.Visible = false
+	pill.ZIndex = 50
+	pill.Parent = screenGui
+	makeCorner(pill, 14)
+	makeStroke(pill, Theme.border, 1, 0.1)
+	makeGradient(pill, Color3.fromRGB(15, 19, 30), Color3.fromRGB(9, 12, 19), 115)
+
+	local pillLogo = Instance.new("Frame")
+	pillLogo.Size = UDim2.new(0, 28, 0, 28)
+	pillLogo.Position = UDim2.new(0, 10, 0.5, -14)
+	pillLogo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	pillLogo.BorderSizePixel = 0
+	pillLogo.ZIndex = 51
+	pillLogo.Parent = pill
+	makeCorner(pillLogo, 8)
+	makeGradient(pillLogo, Theme.accent, Theme.violet, 45)
+
+	local pillLogoText = Instance.new("TextLabel")
+	pillLogoText.Text = "DS"
+	pillLogoText.TextColor3 = Color3.fromRGB(255, 255, 255)
+	pillLogoText.Font = Enum.Font.GothamBlack
+	pillLogoText.TextSize = 12
+	pillLogoText.BackgroundTransparency = 1
+	pillLogoText.Size = UDim2.new(1, 0, 1, 0)
+	pillLogoText.ZIndex = 52
+	pillLogoText.Parent = pillLogo
+
+	local pillTitle = Instance.new("TextLabel")
+	pillTitle.Text = "DeepSeek Hub"
+	pillTitle.TextColor3 = Theme.text
+	pillTitle.Font = FONT_BOLD
+	pillTitle.TextSize = 13
+	pillTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pillTitle.BackgroundTransparency = 1
+	pillTitle.Position = UDim2.new(0, 46, 0, 7)
+	pillTitle.Size = UDim2.new(1, -90, 0, 16)
+	pillTitle.ZIndex = 52
+	pillTitle.Parent = pill
+
+	local pillDot = Instance.new("Frame")
+	pillDot.Size = UDim2.new(0, 6, 0, 6)
+	pillDot.Position = UDim2.new(0, 47, 0, 31)
+	pillDot.BackgroundColor3 = Theme.success
+	pillDot.BorderSizePixel = 0
+	pillDot.ZIndex = 52
+	pillDot.Parent = pill
+	makeCorner(pillDot, 3)
+
+	local pillStatus = Instance.new("TextLabel")
+	pillStatus.Text = "Running"
+	pillStatus.TextColor3 = Theme.subtext
+	pillStatus.Font = FONT_REG
+	pillStatus.TextSize = 10
+	pillStatus.TextXAlignment = Enum.TextXAlignment.Left
+	pillStatus.TextTruncate = Enum.TextTruncate.AtEnd
+	pillStatus.BackgroundTransparency = 1
+	pillStatus.Position = UDim2.new(0, 57, 0, 25)
+	pillStatus.Size = UDim2.new(1, -100, 0, 14)
+	pillStatus.ZIndex = 52
+	pillStatus.Parent = pill
+	guiRefs.pillStatus = pillStatus
+	guiRefs.pillDot = pillDot
+
+	local pillHint = Instance.new("TextLabel")
+	pillHint.Text = "▲"
+	pillHint.TextColor3 = Theme.subtext
+	pillHint.Font = Enum.Font.GothamBold
+	pillHint.TextSize = 10
+	pillHint.BackgroundTransparency = 1
+	pillHint.Position = UDim2.new(1, -56, 0.5, -8)
+	pillHint.Size = UDim2.new(0, 18, 0, 16)
+	pillHint.ZIndex = 52
+	pillHint.Parent = pill
+
+	local pillClose = Instance.new("TextButton")
+	pillClose.Text = ""
+	pillClose.AutoButtonColor = false
+	pillClose.Size = UDim2.new(0, 28, 0, 28)
+	pillClose.Position = UDim2.new(1, -34, 0.5, -14)
+	pillClose.BackgroundColor3 = Theme.card
+	pillClose.BackgroundTransparency = 0.4
+	pillClose.ZIndex = 53
+	pillClose.Parent = pill
+	makeCorner(pillClose, 9)
+	local pillCloseIcon = makeIcon(pillClose, "x", 13, Theme.subtext, 54)
+	pillCloseIcon.Position = UDim2.new(0.5, -6.5, 0.5, -6.5)
+
+	local minimized = false
+	local animToken = 0
+	local activeTween = nil
+	local function clampToViewport(x, y, hw, hh)
+		x = math.clamp(x, 0, math.max(0, viewport.X - hw))
+		y = math.clamp(y, 0, math.max(0, viewport.Y - hh))
+		return x, y
+	end
+
+	local function setMinimized(state)
+		if minimized == state then return end
+		minimized = state
+		animToken += 1
+		local token = animToken
+		if activeTween then pcall(function() activeTween:Cancel() end); activeTween = nil end
+		local openW, openH = w, h
+		if minimized then
+			local px, py = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, PILL_W, PILL_H)
+			pill.Position = UDim2.new(0, px, 0, py)
+			activeTween = TweenService:Create(host, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = UDim2.new(0, PILL_W, 0, PILL_H),
+				Position = UDim2.new(0, px, 0, py),
+			})
+			activeTween:Play()
+			activeTween.Completed:Connect(function()
+				if token ~= animToken then return end
+				host.Visible = false
+				host.Size = UDim2.new(0, openW, 0, openH)
+				pill.Visible = true
+			end)
+		else
+			local px, py = pill.Position.X.Offset, pill.Position.Y.Offset
+			local ex, ey = clampToViewport(px, py, openW, openH)
+			pill.Visible = false
+			host.Visible = true
+			host.Size = UDim2.new(0, PILL_W, 0, PILL_H)
+			host.Position = UDim2.new(0, px, 0, py)
+			activeTween = TweenService:Create(host, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = UDim2.new(0, openW, 0, openH),
+				Position = UDim2.new(0, ex, 0, ey),
+			})
+			activeTween:Play()
+		end
+	end
+
+	minBtn.Activated:Connect(function() setMinimized(true) end)
+	closeBtn.Activated:Connect(function() setMinimized(true) end)
+	pillClose.Activated:Connect(function()
+		screenGui:Destroy()
+	end)
+
+	-- Dragging follows the pointer 1:1 (mouse or touch): the moving input object
+	-- is captured on the frame and applied from UserInputService.InputChanged, so
+	-- the window tracks the finger every frame instead of jumping. A tap without
+	-- movement expands the mini bar again.
+	local function makeDraggable(frame, sizeGetter, onTap)
+		frame.Active = true
+		local dragging = false
+		local dragInput, dragStart, startPos = nil, nil, nil
+		local moved = false
+		frame.InputBegan:Connect(function(input)
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+			dragging = true
+			dragInput = nil
+			moved = false
+			dragStart = input.Position
+			startPos = frame.Position
+		end)
+		frame.InputChanged:Connect(function(input)
+			local ut = input.UserInputType
+			if dragging and (ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch) then
+				dragInput = input
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if not dragging then return end
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
+			if dragInput ~= nil and input ~= dragInput then return end
+			local delta = input.Position - dragStart
+			if not moved and (math.abs(delta.X) > 4 or math.abs(delta.Y) > 4) then moved = true end
+			if moved then
+				local sw, sh = sizeGetter()
+				local x, y = clampToViewport(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y, sw, sh)
+				frame.Position = UDim2.new(0, x, 0, y)
+			end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
+			if not dragging then return end
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+			dragging = false
+			dragInput = nil
+			if not moved and onTap then onTap() end
+		end)
+	end
+
+	makeDraggable(header, function() return w, h end)
+	makeDraggable(brand, function() return w, h end)
+	makeDraggable(pill, function() return PILL_W, PILL_H end, function() setMinimized(false) end)
+
+	-- Rotating a phone or resizing the window keeps the panel inside the screen
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+			local cam = workspace.CurrentCamera
+			if not cam or not screenGui.Parent then return end
+			local vp = cam.ViewportSize
+			viewport = vp
+			w, h = layoutSize(vp)
+			if minimized then
+				local x, y = clampToViewport(pill.Position.X.Offset, pill.Position.Y.Offset, PILL_W, PILL_H)
+				pill.Position = UDim2.new(0, x, 0, y)
+			else
+				host.Size = UDim2.new(0, w, 0, h)
+				local x, y = clampToViewport(host.Position.X.Offset, host.Position.Y.Offset, w, h)
+				host.Position = UDim2.new(0, x, 0, y)
+			end
+		end)
+	end
+end
+
+-- ============================================================================
+-- Main loop
+-- ============================================================================
+local function main()
+	refreshCountryMaps()
+	setupEventHandlers()
+	buildGUI()
+	loadConfig()
+	BotStatus.phase = "running"
+	publishStatus()
+
+	local tick = 0
+	while true do
+		if not isCurrentGeneration() then break end
+		tick += 1
+		local tickStart = os.clock()
+		local ok, err = pcall(function()
+			local country = getMyCountry()
+			if not country then
+				if Config.AutoCountry then trySelectCountry() end
+				BotStatus.phase = "waiting for country"
+				BotStatus.country = "-"
+				publishStatus()
+				return
+			end
+			BotStatus.country = country.Name
+			BotStatus.money = getAttr(country, "money", 0)
+			BotStatus.pp = getAttr(country, "politicalPower", 0)
+			BotStatus.manpower = getAttr(country, "manpower", 0)
+			BotStatus.divisions = getAttr(country, "divisions", 0)
+			BotStatus.phase = "running"
+
+			if tick % 30 == 0 then refreshCountryMaps() end
+
+			if Config.AutoProduction then safeCall("production", managerProduction, country) end
+			if Config.AutoResearch then safeCall("research", managerResearch, country) end
+			if Config.AutoStability then safeCall("stability", managerStability, country) end
+			if Config.AutoGovernment then safeCall("government", managerGovernment, country) end
+			if Config.AutoPolicies then safeCall("policies", managerPolicies, country) end
+			if Config.AutoOperations then safeCall("operations", managerOperations, country) end
+			if Config.AutoDiplomacy then safeCall("diplomacy", managerDiplomacy, country) end
+			if Config.AutoArmy then safeCall("army", managerArmyTargets, country) end
+			if Config.AutoArmyGroups then
+				safeCall("armyGroups", setupArmyGroups, country)
+				safeCall("assignTroops", assignTroopsToGroups, country)
+			end
+			if Config.AutoCities then safeCall("cities", managerCities, country) end
+			if Config.AutoGenerals then safeCall("generals", managerGenerals, country) end
+			if Config.AutoNavy then safeCall("navy", managerNavy, country) end
+			if Config.AutoFleets and canCall("mgr_fleets", 2) then safeCall("fleets", managerFleets, country) end
+			if Config.AutoAirforce then safeCall("airforce", managerAirforce, country) end
+			if Config.AutoTileProjects and canCall("mgr_tileProjects", 4) then safeCall("tileProjects", managerTileProjects, country) end
+			if Config.AutoStrikes and canCall("mgr_strikes", 3) then safeCall("strikes", managerStrikes, country) end
+			if Config.AutoMissiles and canCall("mgr_missiles", 3) then safeCall("missiles", managerMissiles, country) end
+
+			safeCall("armyMovement", managerArmyMovement, country)
+
+			publishStatus()
+		end)
+		if not ok then logError("main", err) end
+		publishPerf(os.clock() - tickStart)
+		task.wait(1)
+	end
+end
+
+-- ============================================================================
+-- START
+-- ============================================================================
+task.spawn(function()
+	local ok, err = pcall(main)
+	if not ok then
+		warn("[DeepSeek Hub] fatal: " .. tostring(err))
+	end
+end)
