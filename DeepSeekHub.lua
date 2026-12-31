@@ -1203,8 +1203,8 @@ local function budgetAdjustedWeights(country, weights)
 	end
 	if savingsNeed > 0 then
 		local scale = 0.5 + (Config.ResearchShare or 50) / 100
-		local capSave = atWarNow and 5000 or 12000
-		margin += math.clamp(savingsNeed / 6 * scale, 0, capSave)
+		local capSave = atWarNow and 10000 or 18000
+		margin += math.clamp(savingsNeed / 3 * scale, 0, capSave)
 	end
 	local clock = os.clock()
 	local actualShare = DSHUtil.getAttr(cg, "factoriesValue", 0) or 0
@@ -2698,10 +2698,14 @@ local function managerArmyMovement(country)
 	end
 	if capitalId and #ownUnits > 0 then
 		local wantCap = 1
-		if atWar and #ownUnits <= 2 then
-			wantCap = capitalThreat and #ownUnits or 1
-		elseif atWar and capitalThreat then
-			wantCap = math.min(3, #ownUnits - 1)
+		if atWar then
+			if #ownUnits <= 2 then
+				wantCap = capitalThreat and #ownUnits or 1
+			elseif capitalThreat then
+				wantCap = math.min(3, #ownUnits - 1)
+			else
+				wantCap = math.min(2, #ownUnits - 1)
+			end
 		end
 		local capPos = tileOf[capitalId].Position
 		local ranked = {}
