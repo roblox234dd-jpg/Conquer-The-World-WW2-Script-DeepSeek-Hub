@@ -2758,15 +2758,11 @@ local function managerArmyMovement(country)
 		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.capitalGuard[model] = nil end
 	end
 	if capitalId and #ownUnits > 0 then
-		local wantCap = 1
-		if atWar then
-			if #ownUnits <= 2 then
-				wantCap = capitalThreat and #ownUnits or 1
-			elseif capitalThreat then
-				wantCap = math.min(3, #ownUnits - 1)
-			else
-				wantCap = math.min(2, #ownUnits - 1)
-			end
+		local wantCap = 0
+		if not atWar and #ownUnits > 0 then
+			wantCap = 1
+		elseif atWar and capitalThreat and #ownUnits >= 2 then
+			wantCap = (#ownUnits >= 8) and 2 or 1
 		end
 		local capPos = tileOf[capitalId].Position
 		local ranked = {}
@@ -2783,7 +2779,11 @@ local function managerArmyMovement(country)
 				elseif atCap then prio = 4 end
 				local d = (u.tile.Position - capPos).Magnitude
 				if atCap then d = -100 end
-				ranked[#ranked + 1] = { u = u, d = d, prio = prio }
+				local onOwn = hexOf[u.id] == myHex
+				local nearCap = atCap or headingHome or d <= 110
+				local allow = nearCap and (onOwn or headingHome)
+				if capitalThreat and onOwn and d <= 220 then allow = true end
+				if allow then ranked[#ranked + 1] = { u = u, d = d, prio = prio } end
 			end
 		end
 		table.sort(ranked, function(a, b)
