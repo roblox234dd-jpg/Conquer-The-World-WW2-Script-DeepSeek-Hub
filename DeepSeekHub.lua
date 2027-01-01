@@ -507,6 +507,7 @@ local BotStatus = {
 	warPlan = "",
 	userWars = "",
 	capital = "",
+	safeCapital = "",
 	actions = 0,
 	startedAt = os.time(),
 }
@@ -534,7 +535,7 @@ end
 
  function DSHUtil.publishStatus()
 	local text = string.format(
-		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s",
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
 		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
 		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
@@ -548,7 +549,8 @@ end
 		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "") and (" | target=" .. Config.TargetCountry) or ""),
 		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or ""),
 		(BotStatus.userWars ~= "" and (" | yourWar=" .. BotStatus.userWars) or ""),
-		(BotStatus.capital ~= "" and (" | cap=" .. BotStatus.capital) or "")
+		(BotStatus.capital ~= "" and (" | cap=" .. BotStatus.capital) or ""),
+		(BotStatus.safeCapital ~= "" and (" | safeCap=" .. BotStatus.safeCapital) or "")
 	)
 	local ok, existing = pcall(function() return Workspace:FindFirstChild("AutoGameDebug") end)
 	local sv = ok and existing or nil
@@ -2608,7 +2610,7 @@ end
 local MOVE_FORMATS = { "path", "step", "namesPath", "namesStep" }
  DSHState.moveFormatIndex = 1
  DSHState.moveFormatFails = 0
-local ORDER_COOLDOWN = 1.15
+local ORDER_COOLDOWN = 2.0
  DSHState.lastTileOrder = setmetatable({}, { __mode = "k" })
  DSHState.lastOrderTarget = setmetatable({}, { __mode = "k" })
  DSHState.pendingOrder = setmetatable({}, { __mode = "k" })
@@ -2797,6 +2799,49 @@ local function managerArmyMovement(country)
 		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = nil end
 		BotStatus.capital = ""
 	end
+
+	-- Safe backup capital: the game has no remote to move the real capital, so
+	-- when the capital is threatened pick the own city farthest from enemy
+	-- troops as the fallback capital (keeps the real capital guarded, pulls
+	-- reserves toward the safe city) and expose it in debug.
+	local safeCapName = nil
+	if atWar and capitalId then
+		local enemyPos = {}
+		for i in pairs(enemyModelOn) do
+			local t = tileOf[i]
+			if t then enemyPos[#enemyPos + 1] = t.Position end
+		end
+		if #enemyPos > 0 then
+			local capPos = tileOf[capitalId].Position
+			local capNear = 1e9
+			for _, ep in ipairs(enemyPos) do
+				local d = (ep - capPos).Magnitude
+				if d < capNear then capNear = d end
+			end
+			if capitalThreat or capNear < 170 then
+				local bestD, bestName = -1, nil
+				if ownCities then
+					for _, city in ipairs(ownCities:GetChildren()) do
+						if DSHUtil.getAttr(city, "isCapital") ~= true then
+							local tn = DSHUtil.getAttr(city, "tileName")
+							local cid = tn and nameToIdx[tostring(tn)]
+							if cid and hexOf[cid] == myHex then
+								local cp = tileOf[cid].Position
+								local minD = 1e9
+								for _, ep in ipairs(enemyPos) do
+									local d = (ep - cp).Magnitude
+									if d < minD then minD = d end
+								end
+								if minD > bestD then bestD = minD; bestName = tostring(tn) end
+							end
+						end
+					end
+				end
+				safeCapName = bestName
+			end
+		end
+	end
+	BotStatus.safeCapital = safeCapName or ""
 
 	-- Reaction: an enemy fleet with loaded transports next to our coast is
 	-- about to land. Rush the nearest healthy divisions to that beach tile.
@@ -3299,6 +3344,40 @@ local function managerArmyMovement(country)
 		enemyList = reachableEnemies
 		powerSum = 0
 		for _, name in ipairs(enemyList) do powerSum += (enemyPower[name] or 1) end
+		-- Main objective: enemy capital. Build a distance field to the capital
+		-- of every reachable enemy so divisions march straight there instead of
+		-- being re-routed to guard posts and random own tiles.
+		local enemyCapitalFields = {}
+		local enemyCapitalNames = {}
+		for _, name in ipairs(enemyList) do
+			local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
+			local cities = obj and DSHUtil.getChild(obj, "Cities")
+			local capId, fallbackId = nil, nil
+			if cities then
+				for _, city in ipairs(cities:GetChildren()) do
+					local tn = DSHUtil.getAttr(city, "tileName")
+					local cid = tn and nameToIdx[tostring(tn)]
+					if cid and enemyLand[cid] then
+						if DSHUtil.getAttr(city, "isCapital") == true then capId = cid; break end
+						fallbackId = fallbackId or cid
+					end
+				end
+			end
+			capId = capId or fallbackId
+			if capId then
+				local cd, cf = {}, {}
+				cd[capId] = 0
+				local cq = { capId }
+				bfs(cd, cq, passArr)
+				if freeArr[capId] then
+					cf[capId] = 0
+					local cfq = { capId }
+					bfs(cf, cfq, freeArr)
+				end
+				enemyCapitalFields[name] = { dist = cd, freeDist = cf }
+				enemyCapitalNames[name] = tostring(tileOf[capId].Name)
+			end
+		end
 		-- Multiple wars: pick one primary enemy (the easiest nearby one with a
 		-- direct land border first) and concentrate the strike force there, while
 		-- the rest of the army guards the other fronts.
@@ -3314,7 +3393,10 @@ local function managerArmyMovement(country)
 			ownBorder[name] = cnt
 		end
 		primaryEnemy = enemyList[1]
-		if #enemyList > 1 then
+		if type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" then
+			for _, name in ipairs(enemyList) do if name == Config.TargetCountry then primaryEnemy = name; break end end
+		end
+		if #enemyList > 1 and primaryEnemy == enemyList[1] then
 			local bestScore = math.huge
 			for _, name in ipairs(enemyList) do
 				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
@@ -3353,10 +3435,12 @@ local function managerArmyMovement(country)
 			local reserveCount = 0
 			if #enemyList == 0 then
 				reserveCount = math.max(0, total - embarkedNow)
-			elseif total >= 6 then
-				reserveCount = math.max(1, math.floor(total * guardShare + 0.5))
-				if reserveCount > total - embarkedNow - 3 then reserveCount = math.max(0, total - embarkedNow - 3) end
+			elseif total >= 2 then
+				reserveCount = math.min(2, math.max(1, total - embarkedNow - 4))
+				if reserveCount > total - embarkedNow - 2 then reserveCount = math.max(0, total - embarkedNow - 2) end
 			end
+			local capGuardCount = 0
+			for _, u in ipairs(ownUnits) do if DSHState.capitalGuard[u.model] then capGuardCount += 1 end end
 			guardPostSet = nil
 			local reserveSet = {}
 			if reserveCount > 0 then
@@ -3378,43 +3462,13 @@ local function managerArmyMovement(country)
 			end
 			table.clear(DSHState.unitReserve)
 			for m in pairs(reserveSet) do DSHState.unitReserve[m] = true end
-			local frontTotal = math.max(0, total - reserveCount - embarkedNow)
+			local frontTotal = math.max(0, total - reserveCount - embarkedNow - capGuardCount)
 			local quota = {}
 			for _, name in ipairs(enemyList) do quota[name] = 0 end
 			if frontTotal > 0 and #enemyList > 0 then
-				local weights, totalWeight = {}, 0
-				for _, name in ipairs(enemyList) do
-					local w = math.max(1, enemyPower[name] or 1)
-					weights[name] = w
-					totalWeight += w
-				end
-				local remain = frontTotal
-				if remain >= #enemyList then
-					for _, name in ipairs(enemyList) do quota[name] = 1 end
-					remain -= #enemyList
-				end
-				if remain > 0 and totalWeight > 0 then
-					local rema, given = {}, 0
-					for _, name in ipairs(enemyList) do
-						local share = remain * weights[name] / totalWeight
-						local base = math.floor(share)
-						quota[name] += base
-						given += base
-						rema[name] = share - base
-					end
-					local order = {}
-					for _, name in ipairs(enemyList) do order[#order + 1] = name end
-					table.sort(order, function(a, b)
-						if rema[a] ~= rema[b] then return rema[a] > rema[b] end
-						if weights[a] ~= weights[b] then return weights[a] > weights[b] end
-						return a < b
-					end)
-					local leftover = remain - given
-					for k = 1, leftover do
-						local name = order[((k - 1) % #order) + 1]
-						quota[name] += 1
-					end
-				end
+				local focusName = primaryEnemy
+				if not focusName or quota[focusName] == nil then focusName = enemyList[1] end
+				quota[focusName] = frontTotal
 			end
 			local prevAssign = {}
 			for _, u in ipairs(ownUnits) do prevAssign[u.model] = DSHState.unitWarTarget[u.model] end
@@ -3423,7 +3477,7 @@ local function managerArmyMovement(country)
 			for _, name in ipairs(enemyList) do counts[name] = 0 end
 			local assign = {}
 			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then
+				if not reserveSet[u.model] and not DSHState.capitalGuard[u.model] and DSHState.embarkGoal[u.model] == nil then
 					local prev = prevAssign[u.model]
 					if prev and counts[prev] ~= nil and counts[prev] < quota[prev] and fieldDist(prev, u.id) < 1e8 then
 						assign[u.model] = prev
@@ -3432,7 +3486,7 @@ local function managerArmyMovement(country)
 				end
 			end
 			for _, u in ipairs(ownUnits) do
-				if not assign[u.model] and not reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then
+				if not assign[u.model] and not reserveSet[u.model] and not DSHState.capitalGuard[u.model] and DSHState.embarkGoal[u.model] == nil then
 					local bestName, bestD = nil, 1e8
 					for _, name in ipairs(enemyList) do
 						if counts[name] < quota[name] then
@@ -3471,6 +3525,8 @@ local function managerArmyMovement(country)
 				local c = counts[name] or 0
 				if c > 0 then plan[#plan + 1] = name .. ":" .. tostring(c) end
 			end
+			local capName = enemyCapitalNames[primaryEnemy]
+			if capName then plan[#plan + 1] = "cap=" .. capName end
 			BotStatus.warPlan = table.concat(plan, ",")
 		end
 	else
@@ -3953,11 +4009,11 @@ local function managerArmyMovement(country)
 						local already = tonumber(DSHUtil.getAttr(defender, "attackerCount", 0)) or 0
 						local defHp = tonumber(DSHUtil.getAttr(defender, "health", 100)) or 100
 						local need = (defHp - 10) * 1.2 / math.max(1, count)
-						valid = power >= need
+						valid = canFight and (power >= need
 							or already >= 1
-							or unitHp >= 30
+							or unitHp >= 28
 							or count >= 2
-							or defHp <= 60
+							or defHp <= 70)
 					end
 				else
 					valid = not claimed[n]
@@ -3983,13 +4039,12 @@ local function managerArmyMovement(country)
 			local step = stepToField(i, squadEntry.freeDist, squadEntry.dist, -1)
 			if step then return step end
 		end
-		if opts then return nil end
 		if squadAdjacent then return nil end
 		if stagingBorder[i] then return nil end
 		if stagingEnough then return nil end
 		if atWar and DSHState.unitReserve[unit] then return nil end
 		local myEnemy = DSHState.unitWarTarget[unit]
-		local field = myEnemy and enemyFields[myEnemy] or nil
+		local field = myEnemy and (enemyCapitalFields[myEnemy] or enemyFields[myEnemy]) or nil
 		local function stepToward(fDist, gDist)
 			local best, bestKey = nil, nil
 			for _, n in ipairs(adjIdx[i]) do
@@ -4133,17 +4188,26 @@ local function managerArmyMovement(country)
 								local dCur, dTgt = gf[i], gf[tid]
 								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
 							end
+						elseif squadTarget[unit] and squadTargets[squadTarget[unit]] then
+							local se = squadTargets[squadTarget[unit]]
+							if tid == squadTarget[unit] then keepMove = true
+							else
+								local fD = se.freeDist or se.dist
+								local dCur, dTgt = fD[i], fD[tid]
+								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
+							end
 						elseif enemyLand[tid] then
 							keepMove = true
 						else
 							local myEnemy = DSHState.unitWarTarget[unit]
-							local field = myEnemy and enemyFields[myEnemy] or nil
+							local field = myEnemy and (enemyCapitalFields[myEnemy] or enemyFields[myEnemy]) or nil
 							local fD = field and field.freeDist or freeDist
 							local dCur, dTgt = fD[i], fD[tid]
 							if dTgt ~= nil and (dCur == nil or dTgt < dCur) then
 								keepMove = true
-							elseif dist[tid] ~= nil and (dist[i] == nil or dist[tid] < dist[i]) then
-								keepMove = true
+							elseif field and field.dist then
+								local gCur, gTgt = field.dist[i], field.dist[tid]
+								if gTgt ~= nil and (gCur == nil or gTgt < gCur) then keepMove = true end
 							end
 						end
 					end
