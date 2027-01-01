@@ -7546,8 +7546,8 @@ local function main()
 			if Config.AutoGovernment then DSHUtil.safeCall("government", managerGovernment, country) end
 			if Config.AutoPolicies then DSHUtil.safeCall("policies", managerPolicies, country) end
 			if Config.AutoOperations and not researchFocus then DSHUtil.safeCall("operations", managerOperations, country) end
-			if Config.AutoDiplomacy and not researchFocus then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
-			if Config.AutoArmy and not researchFocus then DSHUtil.safeCall("army", managerArmyTargets, country) end
+			if Config.AutoDiplomacy then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
+			if Config.AutoArmy then DSHUtil.safeCall("army", managerArmyTargets, country) end
 			if Config.AutoArmyGroups and not researchFocus then
 				DSHUtil.safeCall("armyGroups", setupArmyGroups, country)
 				DSHUtil.safeCall("assignTroops", assignTroopsToGroups, country)
