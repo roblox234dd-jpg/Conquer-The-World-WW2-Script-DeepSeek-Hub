@@ -3436,9 +3436,8 @@ local function managerArmyMovement(country)
 			local reserveCount = 0
 			if #enemyList == 0 then
 				reserveCount = math.max(0, total - embarkedNow)
-			elseif total >= 2 then
-				reserveCount = math.min(2, math.max(1, total - embarkedNow - 4))
-				if reserveCount > total - embarkedNow - 2 then reserveCount = math.max(0, total - embarkedNow - 2) end
+			else
+				reserveCount = 0
 			end
 			local capGuardCount = 0
 			for _, u in ipairs(ownUnits) do if DSHState.capitalGuard[u.model] then capGuardCount += 1 end end
