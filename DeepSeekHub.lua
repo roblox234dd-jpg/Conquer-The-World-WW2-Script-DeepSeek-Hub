@@ -552,7 +552,7 @@ end
 
  function DSHUtil.publishStatus()
 	local text = string.format(
-		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s%s%s",
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
 		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
 		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
@@ -2707,6 +2707,7 @@ local function managerArmyMovement(country)
 	BotStatus.embark = ""
 	BotStatus.capital = ""
 	BotStatus.safeCapital = ""
+	BotStatus.warPlan = ""
 	local stagingSet, stagingList = getStagingTargets(country)
 	BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
 
