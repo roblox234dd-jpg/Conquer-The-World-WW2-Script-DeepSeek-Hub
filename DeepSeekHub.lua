@@ -1379,7 +1379,16 @@ local function allowanceTick(country)
 	local profit = (info and info.profit) or 0
 	local rate = math.max(0, profit) / SECONDS_PER_DAY
 	if rate > 0 then
-		st.research += rate * dt * rShare
+		local wantResearch = false
+		if getEligibleTechsCached then
+			local list, _, freeSlots = getEligibleTechsCached(country)
+			if freeSlots > 0 then
+				for _, techInfo in ipairs(list) do
+					if not techInfo.purchased then wantResearch = true; break end
+				end
+			end
+		end
+		if wantResearch then st.research += rate * dt * rShare end
 		st.army += rate * dt * aShare
 		st.factory += rate * dt * fShare
 		st.other += rate * dt * oShare
@@ -1390,10 +1399,30 @@ local function allowanceTick(country)
 	return st
 end
 
+-- Money already saved up for the next technology: the other purchases keep
+-- this amount in the treasury instead of spending it.
+local function researchClaim(country)
+	local st = DSHState.allowance
+	if (st.research or 0) <= 0 or not getEligibleTechsCached then return 0 end
+	local list, _, freeSlots = getEligibleTechsCached(country)
+	if freeSlots <= 0 then return 0 end
+	local cheapest = nil
+	for _, techInfo in ipairs(list) do
+		if not techInfo.purchased and (cheapest == nil or techInfo.price < cheapest) then cheapest = techInfo.price end
+	end
+	if not cheapest then return 0 end
+	return math.min(st.research, cheapest)
+end
+
 local function canSpend(country, key, amount)
 	if type(amount) ~= "number" or amount <= 0 then return true end
 	local st = allowanceTick(country)
-	return (st[key] or 0) >= amount
+	if (st[key] or 0) < amount then return false end
+	if key ~= "research" then
+		local money = DSHUtil.getAttr(country, "money", 0) or 0
+		if money - amount < researchClaim(country) then return false end
+	end
+	return true
 end
 
 local function markSpent(key, amount)
@@ -1605,6 +1634,7 @@ local function techGuardOk(name, interval)
 end
 
 local function managerResearch(country)
+	allowanceTick(country)
 	local eligible, inProgress, freeSlots = getEligibleTechsCached(country)
 	if freeSlots <= 0 or #eligible == 0 then return end
 	local byName = {}
