@@ -47,6 +47,18 @@
         to our coast make the nearest divisions rush to the beach tile;
         Normal and Naval presets in Auto; reaction toggles for coast
         defence, fleet hunting and research savings.
+  v5.0: real movement + smart war economy — MoveTroop now sends the full
+        tile path exactly like the game client (before the wrong payload
+        made every order fail and fell back to the weak group AI);
+        flanking attacks are evaluated with the game combat formula and
+        several divisions focus one target, cities/capital are defended,
+        wounded divisions retreat and heal, empty enemy tiles are captured;
+        research always runs (cheapest eligible tech is bought and started),
+        army targets only raise when divisions actually arrive, factories,
+        defenses, navy and airforce keep buying depending on the situation;
+        anti-AFK keeps the client connected while the bot plays alone
+        (off-screen VirtualUser click on Idled and every 60 seconds, toggle
+        "Anti AFK" in the Auto tab, status shows afk=<count>).
 --]]
 
 -- ============================================================================
@@ -233,6 +245,8 @@ end
  DSHModules.PoliciesCommon = safeRequire(Common, "PoliciesCommon")
  DSHModules.StrikesCommon = safeRequire(Common, "StrikesCommon")
  DSHModules.CountryProductionCommon = safeRequire(Common, "CountryProductionCommon")
+ DSHModules.TroopCommon = safeRequire(Common, "TroopCommon")
+ DSHModules.MapData = safeRequire(RS, "MapData")
 
 -- ============================================================================
 -- Helpers
@@ -347,6 +361,7 @@ local Config = {
 	AutoTileProjects = true,
 	AutoStrikes = true,
 	AutoMissiles = true,
+	AntiAFK = true,
 	AutoDaily = true,
 	AutoAlliance = true,
 	AutoAcceptAlliance = false,
@@ -508,6 +523,8 @@ local BotStatus = {
 	userWars = "",
 	capital = "",
 	safeCapital = "",
+	tech = "",
+	afk = "",
 	actions = 0,
 	startedAt = os.time(),
 }
@@ -535,7 +552,7 @@ end
 
  function DSHUtil.publishStatus()
 	local text = string.format(
-		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s%s",
+		"[DeepSeek Hub] %s | %s | money=%s pp=%s mp=%s div=%s | actions=%d%s%s%s%s%s%s%s%s%s%s%s%s",
 		BotStatus.phase, BotStatus.country,
 		tostring(BotStatus.money or "-"), tostring(BotStatus.pp or "-"),
 		tostring(BotStatus.manpower or "-"), tostring(BotStatus.divisions or "-"),
@@ -546,11 +563,13 @@ end
 		(BotStatus.lastError ~= "" and (" | err: " .. BotStatus.lastError) or ""),
 		((BotStatus.stability and (BotStatus.stability < 55 or (BotStatus.tension or 0) > 0)) and (" | stab=" .. tostring(BotStatus.stability) .. ((BotStatus.tension or 0) > 0 and ("/tension=" .. tostring(BotStatus.tension)) or "")) or ""),
 		((BotStatus.embark and BotStatus.embark ~= "") and (" | embark=" .. BotStatus.embark) or ""),
-		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "") and (" | target=" .. Config.TargetCountry) or ""),
+		((type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" and Config.TargetCountry ~= "Auto" and Config.TargetCountry ~= BotStatus.country) and (" | target=" .. Config.TargetCountry) or ""),
 		((BotStatus.reaction and BotStatus.reaction ~= "") and (" | react=" .. BotStatus.reaction) or ""),
 		(BotStatus.userWars ~= "" and (" | yourWar=" .. BotStatus.userWars) or ""),
 		(BotStatus.capital ~= "" and (" | cap=" .. BotStatus.capital) or ""),
-		(BotStatus.safeCapital ~= "" and (" | safeCap=" .. BotStatus.safeCapital) or "")
+		(BotStatus.safeCapital ~= "" and (" | safeCap=" .. BotStatus.safeCapital) or ""),
+		((BotStatus.tech and BotStatus.tech ~= "") and (" | tech=" .. BotStatus.tech) or ""),
+		((BotStatus.afk and BotStatus.afk ~= "") and (" | afk=" .. BotStatus.afk) or "")
 	)
 	local ok, existing = pcall(function() return Workspace:FindFirstChild("AutoGameDebug") end)
 	local sv = ok and existing or nil
@@ -981,21 +1000,45 @@ local function countryPower(obj)
 		+ (DSHUtil.getAttr(obj, "tileCount", 0) or 0) / 10
 end
 
-local function armyPriority(country)
-	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
-	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
-	local desired = math.max(8, math.floor(factories * 0.9 + 4))
-	if #enemyNames(country) > 0 then desired = math.max(desired, 12) end
-	local target = Config.TargetCountry
-	if type(target) == "string" and target ~= "" then
-		local obj = DSHMap.countryByName[target]
-		local td = obj and tonumber(DSHUtil.getAttr(obj, "divisions", 0)) or 0
-		if td > 0 then desired = math.max(desired, math.min(td + 6, 40)) end
-	end
-	return divisions < desired
-end
-
 local pickWarTarget, getPrepareTarget
+local affordableDivisions
+local getEligibleTechsCached
+
+-- How many divisions the country should aim for right now: grows with industry
+-- and with the enemy army, capped by what the economy can pay for. Used by the
+-- army manager and by the budget controller (never blocks research).
+local function desiredDivisions(country)
+	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
+	local share = 0.6 + (tonumber(Config.ArmyBudgetShare) or 50) / 100
+	local goal = math.floor(factories * 0.12 + 8) * share
+	local enemies = enemyNames(country)
+	if #enemies > 0 then
+		local enemyDivs = 0
+		for _, name in ipairs(enemies) do
+			local obj = DSHMap.countryByName[name]
+			if obj then enemyDivs += (DSHUtil.getAttr(obj, "divisions", 0) or 0) end
+		end
+		local warGoal = enemyDivs * 1.15 + 6
+		if warGoal > goal then goal = warGoal end
+	else
+		local tname = Config.TargetCountry
+		if type(tname) == "string" and tname ~= "" and tname ~= "Auto" then
+			local resolved = DeepSeekResolveCountry(tname)
+			local tobj = DSHMap.countryByName[resolved or tname]
+			if tobj and tobj ~= country then
+				local td = DSHUtil.getAttr(tobj, "divisions", 0) or 0
+				local prepGoal = td * 1.1 + 5
+				if prepGoal > goal then goal = prepGoal end
+			end
+		end
+	end
+	goal = math.clamp(math.floor(goal + 0.5), 8, 90)
+	if affordableDivisions then
+		local affordable = affordableDivisions(country)
+		if affordable then goal = math.min(goal, math.max(8, affordable)) end
+	end
+	return goal
+end
 
 -- ============================================================================
 -- Managers (economy, research, government, diplomacy, army, navy, air)
@@ -1098,7 +1141,7 @@ end
 -- by what that share can pay for.
 -- ============================================================================
 local TAX_PER_CG_FACTORY = 35
-local MAX_CG_SHARE = 0.6
+local MAX_CG_SHARE = 0.72
  DSHState.budgetState = { lastProfit = nil, lastAt = -100, targetShare = nil }
 
 local function economyInfo(country)
@@ -1133,32 +1176,46 @@ local function budgetAdjustedWeights(country, weights)
 	local margin = Config.MoneyMargin or 400
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	if money < 0 then margin += math.min(2500, -money / 40) end
-	-- Save up for the next big purchase: the cheapest eligible technology and,
-	-- while at war, our first warships. A higher daily profit target raises the
-	-- Consumer Goods share so the treasury actually fills up and research runs.
-	local needArmy = armyPriority(country)
+	local atWarNow = #enemyNames(country) > 0
+	-- Save up for the next big purchase: the cheapest eligible technology and
+	-- the next division target raise. A higher daily profit target raises the
+	-- Consumer Goods share so the treasury fills up for research and the army.
 	local savingsNeed = 0
-	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechs and not needArmy then
-		local cheapest = nil
-		if DSHState.cheapestTechCache.country == country and (os.clock() - DSHState.cheapestTechCache.t) < 3 then
-			cheapest = DSHState.cheapestTechCache.price
-		else
-			local ok, list, _, freeSlots = pcall(getEligibleTechs, country)
-			if ok and type(list) == "table" and (freeSlots or 0) > 0 then
-				for _, techInfo in ipairs(list) do
-					if not techInfo.purchased and (cheapest == nil or techInfo.price < cheapest) then cheapest = techInfo.price end
-				end
+	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechsCached then
+		local list, _, freeSlots = getEligibleTechsCached(country)
+		if freeSlots > 0 then
+			local cheapest = nil
+			for _, techInfo in ipairs(list) do
+				if not techInfo.purchased and (cheapest == nil or techInfo.price < cheapest) then cheapest = techInfo.price end
 			end
-			DSHState.cheapestTechCache.t = os.clock()
-			DSHState.cheapestTechCache.country = country
-			DSHState.cheapestTechCache.price = cheapest
-		end
-		if cheapest then
-			local need = cheapest - money
-			if need > savingsNeed then savingsNeed = need end
+			if cheapest then
+				local need = cheapest - money
+				if need > savingsNeed then savingsNeed = need end
+			end
 		end
 	end
-	local atWarNow = #enemyNames(country) > 0
+	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
+	if divisions < desiredDivisions(country) then
+		local army = DSHUtil.getChild(country, "Army")
+		local classes = army and DSHUtil.getChild(army, "Classes")
+		if classes then
+			local minCost = nil
+			for _, class in ipairs(classes:GetChildren()) do
+				local count = DSHUtil.getAttr(class, "count", 0) or 0
+				local target = DSHUtil.getAttr(class, "target", 0) or 0
+				if target <= count + 1 then
+					local baseCost = DSHUtil.getAttr(class, "baseCost", 2000) or 2000
+					local inc = DSHUtil.getAttr(class, "costIncrease", 1.15) or 1.15
+					local cost = (1 + (inc - 1) * math.max(target, count)) * baseCost
+					if minCost == nil or cost < minCost then minCost = cost end
+				end
+			end
+			if minCost then
+				local need = minCost - money
+				if need > 0 then savingsNeed = math.max(savingsNeed, need * 0.75) end
+			end
+		end
+	end
 	local prepNavy = not atWarNow and getPrepareTarget ~= nil and getPrepareTarget(country) ~= nil
 	if Config.AutoNavy and Config.NavyShare > 0 and (atWarNow or prepNavy) then
 		local techs = DSHUtil.getChild(country, "Techs")
@@ -1203,7 +1260,7 @@ local function budgetAdjustedWeights(country, weights)
 					local ok2, p = pcall(DSHModules.NavyCommon.GetShipPrice, dTech, navy)
 					if ok2 and type(p) == "number" then price = p end
 				end
-				local need = price + 8000 - money
+				local need = price + 6000 - money
 				if need > savingsNeed then savingsNeed = need end
 			end
 			local tTech = techs:FindFirstChild("Transport Ship II") or techs:FindFirstChild("Transport Ship I")
@@ -1214,37 +1271,29 @@ local function budgetAdjustedWeights(country, weights)
 					local ok2, p = pcall(DSHModules.NavyCommon.GetShipPrice, tTech, navy)
 					if ok2 and type(p) == "number" then price = p end
 				end
-				local need = price + 6000 - money
+				local need = price + 4000 - money
 				if need > savingsNeed then savingsNeed = need end
 			end
 		end
 	end
 	if savingsNeed > 0 then
 		local scale = 0.5 + (Config.ResearchShare or 50) / 100
-		local capSave = atWarNow and 10000 or 18000
-		margin += math.clamp(savingsNeed / 3 * scale, 0, capSave)
+		local capSave = atWarNow and 16000 or 30000
+		margin += math.clamp(savingsNeed / 2.5 * scale, 0, capSave)
 	end
 	local clock = os.clock()
 	local actualShare = DSHUtil.getAttr(cg, "factoriesValue", 0) or 0
-	if DSHState.budgetState.targetShare == nil or info.profit ~= DSHState.budgetState.lastProfit or (clock - DSHState.budgetState.lastAt) >= 20 then
+	if DSHState.budgetState.targetShare == nil or info.profit ~= DSHState.budgetState.lastProfit or (clock - DSHState.budgetState.lastAt) >= 15 then
 		local target = actualShare + (margin - info.profit) / (TAX_PER_CG_FACTORY * factories)
-		DSHState.budgetState.targetShare = math.clamp(target, 0.02, MAX_CG_SHARE)
+		DSHState.budgetState.targetShare = math.clamp(target, 0.05, MAX_CG_SHARE)
 		DSHState.budgetState.lastProfit = info.profit
 		DSHState.budgetState.lastAt = clock
 	end
 	local share = DSHState.budgetState.targetShare
+	if Config.ResearchFocus then share = math.max(share, 0.3) end
 	local othersSum = 0
 	for item, w in pairs(weights) do
 		if item ~= cg then othersSum += w end
-	end
-	if Config.ResearchFocus and not needArmy then
-		local focusShare = 0.85
-		local focusAdjusted = {}
-		for item, w in pairs(weights) do
-			if item ~= cg then focusAdjusted[item] = othersSum > 0 and (w / othersSum * (1 - focusShare)) or 0 end
-		end
-		focusAdjusted[cg] = focusShare
-		return focusAdjusted
 	end
 	local adjusted = {}
 	for item, w in pairs(weights) do
@@ -1254,7 +1303,7 @@ local function budgetAdjustedWeights(country, weights)
 	return adjusted
 end
 
-local function affordableDivisions(country)
+affordableDivisions = function(country)
 	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
 	if factories <= 0 then return nil end
 	local info = economyInfo(country)
@@ -1321,7 +1370,13 @@ local function managerCities(country)
 	local defensePrice = DSHUtil.getAttr(techs, "cityDefensesPrice", 0) or 0
 	local defensePriceMult = DSHUtil.getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
 	local wish = getResearchWish(country, 250000)
-	local reserve = math.max(0, Config.ReserveMoney)
+	local reserveCfg = tonumber(Config.ReserveMoney) or 25000
+	local factoryReserve = math.max(1500, math.floor(reserveCfg * 0.25))
+	local defenseReserve = math.max(800, math.floor(reserveCfg * 0.1))
+	local enemies = enemyNames(country)
+	local enemySet = {}
+	for _, name in ipairs(enemies) do enemySet[name] = true end
+	local cache = DSHMap.getMapCache()
 
 	local bestCity, bestCost = nil, math.huge
 	for _, city in ipairs(cities:GetChildren()) do
@@ -1333,21 +1388,34 @@ local function managerCities(country)
 			if cost < bestCost then bestCity, bestCost = city, cost end
 		end
 	end
-	if bestCity and money >= bestCost + reserve + wish and manpower >= factoryManpower + 500 and DSHUtil.canCall("factoryBuy", 1.5) then
+	if bestCity and money >= bestCost + factoryReserve + wish and manpower >= factoryManpower + 500 and DSHUtil.canCall("factoryBuy", 1.2) then
 		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseFactory, bestCity); DSHUtil.markAction(); money -= bestCost; manpower -= factoryManpower
 	end
 
-	local bestDefCity, bestDefCost = nil, math.huge
+	local bestDefCity, bestDefCost, bestDefScore = nil, math.huge, -math.huge
 	for _, city in ipairs(cities:GetChildren()) do
 		local defenses = DSHUtil.getAttr(city, "defenses", 0) or 0
 		local maxDefenses = DSHUtil.getAttr(city, "maxDefenses", 0) or 0
 		local q = queueCount(city, "defenseBuildQueue", "defenseBuildStart")
 		if defenses + q < maxDefenses then
 			local cost = defensePrice * (1 + (defenses + q) * defensePriceMult)
-			if cost < bestDefCost then bestDefCity, bestDefCost = city, cost end
+			local score = -cost * 0.0001
+			if DSHUtil.getAttr(city, "isCapital") == true then score += 90 end
+			local tn = DSHUtil.getAttr(city, "tileName")
+			local ct = tn ~= nil and cache.map and cache.map:FindFirstChild(tostring(tn)) or nil
+			if ct and next(enemySet) ~= nil then
+				for _, n in ipairs(cache.adj[ct] or {}) do
+					if not DSHMap.isSea(n) then
+						local owner = DSHMap.tileCountryName(n)
+						if owner and enemySet[owner] then score += 160; break end
+					end
+				end
+				if DSHUtil.getAttr(ct, "terrain") == "urban" then score += 10 end
+			end
+			if score > bestDefScore then bestDefScore = score; bestDefCity = city; bestDefCost = cost end
 		end
 	end
-	if bestDefCity and money >= bestDefCost + reserve + wish and DSHUtil.canCall("defenseBuy", 2) then
+	if bestDefCity and money >= bestDefCost + defenseReserve + wish and DSHUtil.canCall("defenseBuy", 1.2) then
 		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseDefense, bestDefCity); DSHUtil.markAction()
 	end
 end
@@ -1426,9 +1494,19 @@ getEligibleTechs = function(country)
 	return list, inProgress, freeSlots
 end
 
+getEligibleTechsCached = function(country)
+	local cache = DSHState.eligibleCache
+	local clock = os.clock()
+	if cache and cache.country == country and (clock - cache.t) < 0.5 then
+		return cache.list, cache.inProgress, cache.freeSlots
+	end
+	local list, inProgress, freeSlots = getEligibleTechs(country)
+	DSHState.eligibleCache = { t = clock, country = country, list = list, inProgress = inProgress, freeSlots = freeSlots }
+	return list, inProgress, freeSlots
+end
+
 function getResearchWish(country, cap)
-	if armyPriority(country) then return 0 end
-	local list, _, freeSlots = getEligibleTechs(country)
+	local list, _, freeSlots = getEligibleTechsCached(country)
 	if freeSlots <= 0 then return 0 end
 	local wish = math.huge
 	for _, info in ipairs(list) do
@@ -1439,8 +1517,16 @@ function getResearchWish(country, cap)
 	return math.min(wish, cap or 0)
 end
 
+ DSHState.techGuard = {}
+local function techGuardOk(name, interval)
+	local t = DSHState.techGuard[name]
+	if t and (os.clock() - t) < interval then return false end
+	DSHState.techGuard[name] = os.clock()
+	return true
+end
+
 local function managerResearch(country)
-	local eligible, inProgress, freeSlots = getEligibleTechs(country)
+	local eligible, inProgress, freeSlots = getEligibleTechsCached(country)
 	if freeSlots <= 0 or #eligible == 0 then return end
 	local byName = {}
 	for _, info in ipairs(eligible) do byName[info.name] = info end
@@ -1459,25 +1545,34 @@ local function managerResearch(country)
 	for _, info in ipairs(rest) do ordered[#ordered + 1] = info end
 
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local reserve = Config.ResearchFocus and 0 or math.floor((100 - Config.ResearchShare) * 2)
-	local needArmy = armyPriority(country)
-	local canBuyNow = (not needArmy) and DSHUtil.canCall("techBuy", Config.ResearchFocus and 0.1 or 0.3)
+	local canBuyNow = DSHUtil.canCall("techBuy", 0.2)
+	local boughtName, startedName = nil, nil
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
-		if not info.purchased and canBuyNow then
-			if money >= info.price + reserve then
+		if not info.purchased and canBuyNow and money >= info.price then
+			if techGuardOk("buy_" .. info.name, 1.0) then
 				local ok = DSHUtil.invoke(DSHRemotes.ResearchRemotes.TryPurchaseTech, info.tech)
-				if ok then info.purchased = true; money -= info.price end
+				if ok == true then
+					info.purchased = true
+					money -= info.price
+					boughtName = info.name
+					DSHUtil.markAction()
+				end
 			end
 		end
 		if info.purchased and not inProgress[info.name] then
-			if DSHUtil.canCall("researchStart_" .. info.name, Config.ResearchFocus and 0.1 or 0.2) then
+			if techGuardOk("start_" .. info.name, 0.8) then
 				DSHUtil.fire(DSHRemotes.ResearchRemotes.StartResearch, info.tech)
 				inProgress[info.name] = true
 				freeSlots -= 1
+				startedName = info.name
 				DSHUtil.markAction()
 			end
 		end
+	end
+	if boughtName or startedName then
+		BotStatus.tech = (boughtName and ("buy=" .. boughtName) or "") .. (startedName and ((boughtName and " ") or "") .. "start=" .. startedName or "")
+		DSHState.eligibleCache.t = -100
 	end
 end
 
@@ -1787,7 +1882,7 @@ end
 -- Country the user picked in the menu ("War Target"). Empty = automatic.
 local function getTargetCountry(country)
 	local name = Config.TargetCountry
-	if type(name) ~= "string" or name == "" then return nil end
+	if type(name) ~= "string" or name == "" or name == "Auto" then return nil end
 	local obj = DSHMap.countryByName[name]
 	if not obj then
 		local resolved = DeepSeekResolveCountry(name)
@@ -2323,64 +2418,53 @@ local function managerArmyTargets(country)
 	local army = DSHUtil.getChild(country, "Army")
 	if not army then return end
 	local classes = classCounts(country)
-	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
-	local staging = getStagingTargets(country)
-	local warPrep = next(staging) ~= nil and 1.3 or 1
-	local goal = math.clamp(math.floor(factories * (0.5 + Config.ArmyBudgetShare / 100 * 1.5) * warPrep), 12, 200)
-	local warEnemies = enemyNames(country)
-	if #warEnemies > 0 then
-		local enemyPower, myPower = 0, math.max(1, countryPower(country))
-		for _, name in ipairs(warEnemies) do
-			local obj = DSHMap.countryByName[name]
-			if obj then enemyPower += math.max(1, countryPower(obj)) end
-		end
-		local pressure = math.clamp(enemyPower / myPower, 0.7, 1.6)
-		goal = math.clamp(math.floor(goal * pressure + 0.5), 12, 200)
-	end
-	local targetObj = getPrepareTarget(country)
-	if targetObj then
-		local targetDivs = DSHUtil.getAttr(targetObj, "divisions", 0) or 0
-		local need = math.floor(targetDivs * 1.4 + 6 + 0.5)
-		if need > goal then goal = need end
-		goal = math.clamp(goal, 12, 200)
-	end
-	local affordable = affordableDivisions(country)
-	if affordable then
-		goal = math.min(goal, math.max(12, affordable))
-	end
+	local goal = desiredDivisions(country)
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local manpower = DSHUtil.getAttr(country, "manpower", 0) or 0
-	local canAffordManpower = manpower >= 10000
 	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
 	local wish = getResearchWish(country, 250000)
 	local ratio = {
-		Infantry = Config.RatioInfantry / 100,
-		Tanks = Config.RatioTanks / 100,
-		AntiTank = Config.RatioAntiTank / 100,
+		Infantry = (Config.RatioInfantry or 50) / 100,
+		Tanks = (Config.RatioTanks or 30) / 100,
+		AntiTank = (Config.RatioAntiTank or 20) / 100,
 	}
+	local totalRatio = 0
+	for _, r in pairs(ratio) do totalRatio += r end
+	if totalRatio <= 0 then totalRatio = 1; ratio.Infantry = 1 end
+	local canAffordManpower = manpower >= 8000
+	local order = {}
+	for name, info in pairs(classes) do
+		local r = (ratio[name] or 0) / totalRatio
+		local desired = math.max(1, math.floor(goal * r + 0.5))
+		order[#order + 1] = { name = name, info = info, desired = desired, gap = desired - info.target }
+	end
+	table.sort(order, function(a, b)
+		if a.gap ~= b.gap then return a.gap > b.gap end
+		return a.name < b.name
+	end)
 	local raised = 0
-	for name, r in pairs(ratio) do
-		local info = classes[name]
-		if info and raised < 3 then
-			local desired = math.min(100, math.floor(goal * r + 0.5))
-			local currentTarget = info.target
-			local maximum = math.max(info.target, info.count)
-			local cost = (1 + (info.costIncrease - 1) * maximum) * info.baseCost
-			if currentTarget < desired and money >= cost + 4500 + wish and canAffordManpower then
-				if DSHUtil.canCall("armyTarget_" .. name, 2.5) then
-					local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryIncreaseTarget, info.obj)
-					if ok and result then money -= cost; raised += 1; DSHUtil.markAction() end
-				end
-			elseif currentTarget > desired + 4 and info.count < currentTarget then
-				if DSHUtil.canCall("armyReduce_" .. name, 15) then DSHUtil.fire(DSHRemotes.ArmyRemotes.DescreaseTarget, info.obj) end
+	for _, entry in ipairs(order) do
+		if raised >= 2 then break end
+		local info = entry.info
+		local desired = entry.desired
+		local currentTarget = info.target
+		local maximum = math.max(currentTarget, info.count)
+		local cost = (1 + (info.costIncrease - 1) * maximum) * info.baseCost
+		local readyToRaise = info.count >= currentTarget - 1
+		if currentTarget < desired and readyToRaise and canAffordManpower and money >= cost + wish + 2500 then
+			if DSHUtil.canCall("armyTarget_" .. entry.name, 1.5) then
+				local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryIncreaseTarget, info.obj)
+				if ok and result then money -= cost; raised += 1; DSHUtil.markAction() end
 			end
+		elseif currentTarget > desired + 3 and info.count < currentTarget then
+			if DSHUtil.canCall("armyReduce_" .. entry.name, 15) then DSHUtil.fire(DSHRemotes.ArmyRemotes.DescreaseTarget, info.obj) end
 		end
 	end
 	if manpower < 10000 then
 		local bonusBase = DSHUtil.getAttr(army, "bonusBasePrice", 4000) or 4000
 		local bonusCoef = DSHUtil.getAttr(army, "bonusCoef", 0.4) or 0.4
 		local price = (1 + (divisions + manpower / 10000) * bonusCoef) * bonusBase
-		if money >= price + 12000 + wish and DSHUtil.canCall("buyManpower", 5) then
+		if money >= price + 6000 + wish and DSHUtil.canCall("buyManpower", 4) then
 			local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryBuyManpower)
 			if ok and result then DSHUtil.markAction() end
 		end
@@ -2400,48 +2484,23 @@ local function setupArmyGroups(country)
 	local groupList = {}
 	for _, g in ipairs(groups:GetChildren()) do if g:IsA("Folder") then groupList[#groupList + 1] = g end end
 	if #groupList < desiredGroups and DSHUtil.canCall("addArmy", 6) then DSHUtil.fire(DSHRemotes.ArmyRemotes.AddArmy); DSHUtil.markAction(); return end
-	local enemies = enemyNames(country)
-	local atWar = #enemies > 0
-
-	for index, group in ipairs(groupList) do
+	-- The built-in group AI stays on Defend with no target countries: every
+	-- order comes from the single combat brain above, so groups never pull
+	-- divisions sideways or back.
+	for _, group in ipairs(groupList) do
 		local key = group.Name
 		if DSHUtil.getAttr(group, "fillNewTroops") ~= true and DSHUtil.canCall("fill_" .. key, 8) then
 			DSHUtil.fire(DSHRemotes.ArmyRemotes.SetArmySetting, group, "fillNewTroops", true)
 		end
-		-- FIXED: the built-in army group AI (Attack + Concentrated) pulled divisions
-		-- sideways and back, fighting manual orders. While manual control is active
-		-- the groups stay on Defend and all orders come from one brain.
-		local wantedDeploy = "Even"
-		local wantedCommand = "Defend"
-		local wantedTargets = {}
-		if DSHState.moveFallback and atWar then
-			wantedCommand = "Attack"
-			local border = getBorderCountries(country)
-			local pool = {}
-			for _, name in ipairs(enemies) do
-				if border[name] then pool[#pool + 1] = name end
-			end
-			if #pool == 0 then pool = enemies end
-			for i, name in ipairs(pool) do
-				if ((i - 1) % math.max(1, #groupList)) == (index - 1) then wantedTargets[#wantedTargets + 1] = name end
-			end
-			if #wantedTargets == 0 then wantedTargets[1] = pool[((index - 1) % #pool) + 1] end
+		if DSHUtil.getAttr(group, "deploy") ~= "Even" and DSHUtil.canCall("deploy_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.SetArmySetting, group, "deploy", "Even")
 		end
-		if DSHUtil.getAttr(group, "deploy") ~= wantedDeploy and DSHUtil.canCall("deploy_" .. key, 8) then
-			DSHUtil.fire(DSHRemotes.ArmyRemotes.SetArmySetting, group, "deploy", wantedDeploy)
-		end
-		if DSHUtil.getAttr(group, "command") ~= wantedCommand and DSHUtil.canCall("order_" .. key, 8) then
-			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeArmyOrder, group, wantedCommand)
+		if DSHUtil.getAttr(group, "command") ~= "Defend" and DSHUtil.canCall("order_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeArmyOrder, group, "Defend")
 		end
 		local currentTargets = DSHUtil.jdec(DSHUtil.getAttr(group, "targetCountries"), {})
-		local same = type(currentTargets) == "table" and #currentTargets == #wantedTargets
-		if same then
-			for i = 1, #wantedTargets do
-				if currentTargets[i] ~= wantedTargets[i] then same = false; break end
-			end
-		end
-		if not same and DSHUtil.canCall("targets_" .. key, 8) then
-			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeTargetCountries, group, wantedTargets)
+		if type(currentTargets) == "table" and #currentTargets > 0 and DSHUtil.canCall("targets_" .. key, 8) then
+			DSHUtil.fire(DSHRemotes.ArmyRemotes.ChangeTargetCountries, group, {})
 		end
 	end
 end
@@ -2538,21 +2597,17 @@ local function managerGenerals(country)
 end
 
 -- ============================================================================
--- Army movement — v4 single-controller AI
---   War:      every division attacks an adjacent enemy tile/unit from ANY tile,
---             otherwise takes one step along a BFS route to the nearest front.
---   Pre-war:  while a war justification is being prepared, divisions march to
---             the border of the future enemy and line up along it (spread
---             evenly across border tiles), so the offensive starts instantly.
---   Moving:   a division that is already on the move is re-routed the moment
---             the plan changes (enemy appeared next to it, weaker target, the
---             front moved) instead of waiting until it reaches the next tile.
+-- Army movement — v5 combat brain
+--   Real MoveTroop path arrays (the game client sends the whole tile path),
+--   focused flanking attacks evaluated with the game's own combat formula,
+--   threat response near our cities/capital, retreat & heal for low units,
+--   capture of undefended enemy tiles and a clean march to the nearest front.
 -- ============================================================================
 local READY_STATES = {
 	Idle = true, Ready = true, Defend = true, Defending = true, Guard = true, Guarding = true,
 	Stationary = true, Standby = true, Garrison = true, Holding = true, Hold = true,
 }
-local MOVING_STATES = { Moving = true, Marching = true, Traveling = true, Waiting = true }
+local MOVING_STATES = { Moving = true, Marching = true, Traveling = true, Waiting = true, Attacking = true }
 
 local function isReadyUnit(model)
 	if not model then return false end
@@ -2606,7 +2661,6 @@ local function combatScore(model)
 	return (DSHUtil.getAttr(model, "health", 0) or 0) * ((DSHUtil.getAttr(model, "attack", 0) or 0) + (DSHUtil.getAttr(model, "defense", 0) or 0))
 end
 
--- Always attack an adjacent enemy; the score only picks the easiest target.
 local function attackScore(attackerModel, defenderModel, tile)
 	local urban = DSHUtil.getAttr(tile, "terrain") == "urban"
 	if not defenderModel then
@@ -2624,52 +2678,37 @@ local function attackScore(attackerModel, defenderModel, tile)
 	return score
 end
 
-local MOVE_FORMATS = { "path", "step", "namesPath", "namesStep" }
- DSHState.moveFormatIndex = 1
- DSHState.moveFormatFails = 0
-local ORDER_COOLDOWN = 2.0
  DSHState.lastTileOrder = setmetatable({}, { __mode = "k" })
- DSHState.lastOrderTarget = setmetatable({}, { __mode = "k" })
- DSHState.pendingOrder = setmetatable({}, { __mode = "k" })
- DSHState.unitWarTarget = setmetatable({}, { __mode = "k" })
+ DSHState.lastTileOrderTarget = setmetatable({}, { __mode = "k" })
+ DSHState.lastUnitOrder = setmetatable({}, { __mode = "k" })
+ DSHState.lastUnitOrderTarget = setmetatable({}, { __mode = "k" })
+ DSHState.attackAssign = setmetatable({}, { __mode = "k" })
+ DSHState.attackAssignAt = setmetatable({}, { __mode = "k" })
+ DSHState.retreatGoal = setmetatable({}, { __mode = "k" })
+ DSHState.retreatSetAt = setmetatable({}, { __mode = "k" })
+ DSHState.embarkGoal = setmetatable({}, { __mode = "k" })
+ DSHState.defendGoal = setmetatable({}, { __mode = "k" })
+ DSHState.capitalGuard = setmetatable({}, { __mode = "k" })
  DSHState.unitReserve = setmetatable({}, { __mode = "k" })
  DSHState.guardGoal = setmetatable({}, { __mode = "k" })
  DSHState.guardFrontCache = { t = -1000, key = nil, ids = {}, unitStage = setmetatable({}, { __mode = "k" }) }
- DSHState.guardPostCache = { t = -1000, key = nil, count = 0, ids = {} }
- DSHState.embarkGoal = setmetatable({}, { __mode = "k" })
- DSHState.defendGoal = setmetatable({}, { __mode = "k" })
- DSHState.squadAssign = setmetatable({}, { __mode = "k" })
- DSHState.capitalGuard = setmetatable({}, { __mode = "k" })
- DSHState.lastUnitOrder = setmetatable({}, { __mode = "k" })
- DSHState.pendingUnit = setmetatable({}, { __mode = "k" })
  DSHState.lastEmbarkAssign = -1000
 
-local function sendMoveOrder(tile, target)
-	local fmt = MOVE_FORMATS[DSHState.moveFormatIndex]
-	if fmt == "path" then
-		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { tile, target }), fmt
-	elseif fmt == "step" then
-		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { target }), fmt
-	elseif fmt == "namesPath" then
-		return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { tile.Name, target.Name }), fmt
-	end
-	return DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, { target.Name }), fmt
-end
+local ORDER_TILE_COOLDOWN = 1.0
+local RETREAT_HP = 30
+local ATTACK_MIN_HP = 20.5
 
- DSHState.coastalFrontCache = { t = -1000, key = nil, ids = {} }
 local function managerArmyMovement(country)
 	local enemies = enemyNames(country)
 	local atWar = #enemies > 0
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
 	BotStatus.reaction = ""
-
+	BotStatus.embark = ""
+	BotStatus.capital = ""
+	BotStatus.safeCapital = ""
 	local stagingSet, stagingList = getStagingTargets(country)
-	if atWar then
-		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
-	else
-		BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
-	end
+	BotStatus.staging = #stagingList > 0 and table.concat(stagingList, ", ") or ""
 
 	local myColor = DSHUtil.getAttr(country, "color")
 	if typeof(myColor) ~= "Color3" then return end
@@ -2682,40 +2721,68 @@ local function managerArmyMovement(country)
 	local nameToIdx = cache.nameToIdx
 	if not adjIdx or not tileOf or not landIdx or not nameToIdx then return end
 
-	-- 1. Passable land: own + allies + puppets + unowned + enemies (stepping into enemy land = attack)
+	local function bfs(outDist, outQueue, through)
+		local head = 1
+		while head <= #outQueue do
+			local cur = outQueue[head]; head += 1
+			local d = outDist[cur] + 1
+			for _, n in ipairs(adjIdx[cur]) do
+				if through[n] and outDist[n] == nil then
+					outDist[n] = d
+					outQueue[#outQueue + 1] = n
+				end
+			end
+		end
+	end
+
+	-- 1. Passable colours exactly like the game client: own, allies, puppets,
+	--    enemies, suzerain's puppets and the unowned tile colour.
 	local passable = { [myHex] = true }
 	local enemyObjs, allies, puppets = getDiplomacySets(country)
-	local function addColorOf(name, obj)
+	local function addColorOf(obj, name)
 		local target = (obj and obj.Value) or DSHMap.countryByName[name]
 		local c = target and DSHUtil.getAttr(target, "color")
 		if typeof(c) == "Color3" then passable[c:ToHex()] = true end
 	end
-	for name, obj in pairs(allies) do addColorOf(name, obj) end
-	for name, obj in pairs(puppets) do addColorOf(name, obj) end
-	for _, c in ipairs(Countries:GetChildren()) do
-		if c:IsA("ObjectValue") and enemySet[c.Name] then
-			local col = DSHUtil.getAttr(c, "color")
-			if typeof(col) == "Color3" then passable[col:ToHex()] = true end
+	for name, obj in pairs(allies) do addColorOf(obj, name) end
+	for name, obj in pairs(puppets) do addColorOf(obj, name) end
+	local suzerain = DSHUtil.getAttr(country, "puppetOf")
+	if type(suzerain) == "string" then
+		local sz = DSHMap.countryByName[suzerain]
+		if sz then
+			addColorOf(sz, suzerain)
+			local szdip = DSHUtil.getChild(sz, "Diplomacy")
+			local szp = szdip and DSHUtil.getChild(szdip, "Puppets")
+			if szp then
+				for _, v in ipairs(szp:GetChildren()) do
+					if v:IsA("ObjectValue") then addColorOf(v, v.Name) end
+				end
+			end
 		end
 	end
+	for name, obj in pairs(enemyObjs) do addColorOf(obj, name) end
+	local unownedHex = DSHState.unownedHex
+	if type(unownedHex) ~= "string" then
+		local MapData = DSHModules.MapData
+		if MapData and typeof(MapData.UNOWNED_TILE_COLOR) == "Color3" then
+			unownedHex = MapData.UNOWNED_TILE_COLOR:ToHex()
+			DSHState.unownedHex = unownedHex
+		end
+	end
+	if type(unownedHex) == "string" then passable[unownedHex] = true end
 
-	-- 2. One pass over the land tiles: colour, passability, free tiles, our
-	-- divisions and the enemy model on each tile. Tiles are addressed by their
-	-- integer index in the map cache so every path search below only touches
-	-- plain arrays — no Instance hashing, no property reads per neighbour.
+	-- 2. One pass over the land tiles: colours, passability, free tiles, own
+	--    divisions, enemy divisions and enemy-owned land.
 	local hexOf, passArr, freeArr = {}, {}, {}
 	local ownUnits = {}
 	local enemyLand, enemyOfTile, enemyModelOn, enemyNameOn = {}, {}, {}, {}
+	local enemyUnits = {}
 	local ownCount = {}
 	for _, i in ipairs(landIdx) do
 		local t = tileOf[i]
 		local hex = DSHMap.tileColorHex(t)
 		hexOf[i] = hex
 		local ok = passable[hex] == true
-		if not ok and hex ~= "" and DSHMap.colorToCountry[hex] == nil then
-			passable[hex] = true
-			ok = true
-		end
 		if ok then passArr[i] = true end
 		local free = true
 		local own = 0
@@ -2728,9 +2795,21 @@ local function managerArmyMovement(country)
 				local cname = (type(mc) == "string" and mc ~= "") and mc or (DSHMap.colorToCountry[chex] or "")
 				if cname == country.Name or chex == myHex then
 					own += 1
-					ownUnits[#ownUnits + 1] = { id = i, tile = t, model = child, hp = DSHUtil.getAttr(child, "health", 0) or 0, state = DSHUtil.getAttr(child, "state") }
+					ownUnits[#ownUnits + 1] = {
+						id = i, tile = t, model = child,
+						hp = DSHUtil.getAttr(child, "health", 0) or 0,
+						state = DSHUtil.getAttr(child, "state"),
+					}
 				elseif enemySet[cname] then
-					if not enemyModelOn[i] then enemyModelOn[i] = child; enemyNameOn[i] = cname end
+					if not enemyModelOn[i] then
+						enemyModelOn[i] = child
+						enemyNameOn[i] = cname
+					end
+					enemyUnits[#enemyUnits + 1] = {
+						id = i, tile = t, model = child,
+						hp = DSHUtil.getAttr(child, "health", 0) or 0,
+						state = DSHUtil.getAttr(child, "state"),
+					}
 				end
 			end
 		end
@@ -2748,533 +2827,96 @@ local function managerArmyMovement(country)
 		end
 	end
 
-	-- Capital garrison: never empty the capital while at war. Keep 1 division
-	-- at home, or up to 3 when an enemy is next to the capital; these units
-	-- stay on/near the capital instead of chasing the front.
+	-- 2b. Own cities, capital, threatened cities and threatened tiles.
 	local capitalId, capitalName = nil, nil
+	local ownCityTiles, ownCityIds = {}, {}
 	local ownCities = DSHUtil.getChild(country, "Cities")
 	if ownCities then
 		for _, city in ipairs(ownCities:GetChildren()) do
-			if DSHUtil.getAttr(city, "isCapital") == true then
-				local tn = DSHUtil.getAttr(city, "tileName")
-				if tn ~= nil then
+			local tn = DSHUtil.getAttr(city, "tileName")
+			local cid = tn ~= nil and nameToIdx[tostring(tn)] or nil
+			if cid then
+				ownCityTiles[cid] = city
+				ownCityIds[#ownCityIds + 1] = cid
+				if DSHUtil.getAttr(city, "isCapital") == true and not capitalId then
+					capitalId = cid
 					capitalName = tostring(tn)
-					capitalId = nameToIdx[capitalName]
 				end
-				break
 			end
 		end
 	end
-	local capitalThreat = false
-	if capitalId then
-		for _, n in ipairs(adjIdx[capitalId]) do
-			if enemyModelOn[n] or (atWar and enemyLand[n]) then capitalThreat = true; break end
+	local threatenedTile = {}
+	if atWar then
+		for _, u in ipairs(enemyUnits) do
+			local eid = u.id
+			threatenedTile[eid] = true
+			for _, n in ipairs(adjIdx[eid]) do
+				threatenedTile[n] = true
+			end
 		end
 	end
+	local cityThreat = {}
+	if atWar then
+		for _, cid in ipairs(ownCityIds) do
+			if threatenedTile[cid] then cityThreat[cid] = true end
+		end
+	end
+	local capitalThreat = capitalId ~= nil and threatenedTile[capitalId] == true
+
+	-- 3. Capital garrison: only when the capital is actually threatened (or one
+	--    guard in peace). Front divisions are never recalled just to sit home.
+	--    A division already standing on the capital is the guard; otherwise the
+	--    nearest free division marches in (only when the capital tile is empty).
 	for model in pairs(DSHState.capitalGuard) do
 		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.capitalGuard[model] = nil end
 	end
 	if capitalId and #ownUnits > 0 then
 		local wantCap = 0
-		if not atWar and #ownUnits > 0 then
+		if not atWar then
 			wantCap = 1
-		elseif atWar and capitalThreat and #ownUnits >= 2 then
-			wantCap = (#ownUnits >= 8) and 2 or 1
+		elseif capitalThreat and #ownUnits >= 3 then
+			wantCap = (#ownUnits >= 10) and 2 or 1
 		end
-		local capPos = tileOf[capitalId].Position
-		local ranked = {}
-		for _, u in ipairs(ownUnits) do
-			if u.hp > 0 then
-				local atCap = u.id == capitalId
-				local moving = u.state ~= nil and not READY_STATES[u.state]
-				local tt = DSHUtil.getAttr(u.model, "targetTile")
-				local headingHome = tt ~= nil and tostring(tt) == capitalName
-				local prio = 3
-				if atCap and (not moving or headingHome) then prio = 0
-				elseif headingHome then prio = 1
-				elseif not moving then prio = 2
-				elseif atCap then prio = 4 end
-				local d = (u.tile.Position - capPos).Magnitude
-				if atCap then d = -100 end
-				local onOwn = hexOf[u.id] == myHex
-				local nearCap = atCap or headingHome or d <= 110
-				local allow = nearCap and (onOwn or headingHome)
-				if capitalThreat and onOwn and d <= 220 then allow = true end
-				if allow then ranked[#ranked + 1] = { u = u, d = d, prio = prio } end
+		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = nil end
+		if wantCap > 0 then
+			local atCap = {}
+			for _, u in ipairs(ownUnits) do
+				if u.id == capitalId and u.hp > ATTACK_MIN_HP then atCap[#atCap + 1] = u end
 			end
+			local picked = 0
+			for _, u in ipairs(atCap) do
+				if picked >= wantCap then break end
+				DSHState.capitalGuard[u.model] = true
+				picked += 1
+			end
+			if picked < wantCap and freeArr[capitalId] then
+				local capPos = tileOf[capitalId].Position
+				local bestU, bestD = nil, math.huge
+				for _, u in ipairs(ownUnits) do
+					if not DSHState.capitalGuard[u.model] and u.hp > ATTACK_MIN_HP and u.state ~= "Attacking" and u.state ~= "Defending" then
+						local d = (u.tile.Position - capPos).Magnitude
+						if d < bestD and d <= 260 then bestU, bestD = u, d end
+					end
+				end
+				if bestU then
+					DSHState.capitalGuard[bestU.model] = true
+					picked += 1
+				end
+			end
+			BotStatus.capital = (capitalName or "?") .. ":" .. tostring(wantCap) .. ":" .. tostring(#ownUnits)
+		else
+			BotStatus.capital = ""
 		end
-		table.sort(ranked, function(a, b)
-			if a.prio ~= b.prio then return a.prio < b.prio end
-			if a.d ~= b.d then return a.d < b.d end
-			return tostring(a.u.model.Name) < tostring(b.u.model.Name)
-		end)
-		local pickedCap = {}
-		for k = 1, math.min(wantCap, #ranked) do pickedCap[ranked[k].u.model] = true end
-		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = pickedCap[u.model] == true or nil end
-		BotStatus.capital = (capitalName or "?") .. ":" .. tostring(wantCap) .. ":" .. tostring(#ownUnits)
 	else
 		for _, u in ipairs(ownUnits) do DSHState.capitalGuard[u.model] = nil end
 		BotStatus.capital = ""
 	end
 
-	-- Safe backup capital: the game has no remote to move the real capital, so
-	-- when the capital is threatened pick the own city farthest from enemy
-	-- troops as the fallback capital (keeps the real capital guarded, pulls
-	-- reserves toward the safe city) and expose it in debug.
-	local safeCapName = nil
-	if atWar and capitalId then
-		local enemyPos = {}
-		for i in pairs(enemyModelOn) do
-			local t = tileOf[i]
-			if t then enemyPos[#enemyPos + 1] = t.Position end
-		end
-		if #enemyPos > 0 then
-			local capPos = tileOf[capitalId].Position
-			local capNear = 1e9
-			for _, ep in ipairs(enemyPos) do
-				local d = (ep - capPos).Magnitude
-				if d < capNear then capNear = d end
-			end
-			if capitalThreat or capNear < 170 then
-				local bestD, bestName = -1, nil
-				if ownCities then
-					for _, city in ipairs(ownCities:GetChildren()) do
-						if DSHUtil.getAttr(city, "isCapital") ~= true then
-							local tn = DSHUtil.getAttr(city, "tileName")
-							local cid = tn and nameToIdx[tostring(tn)]
-							if cid and hexOf[cid] == myHex then
-								local cp = tileOf[cid].Position
-								local minD = 1e9
-								for _, ep in ipairs(enemyPos) do
-									local d = (ep - cp).Magnitude
-									if d < minD then minD = d end
-								end
-								if minD > bestD then bestD = minD; bestName = tostring(tn) end
-							end
-						end
-					end
-				end
-				safeCapName = bestName
-			end
-		end
-	end
-	BotStatus.safeCapital = safeCapName or ""
-
-	-- Reaction: an enemy fleet with loaded transports next to our coast is
-	-- about to land. Rush the nearest healthy divisions to that beach tile.
-	local defendTiles = {}
-	if atWar and Config.AutoDefendCoast ~= false then
-		for _, seaTile in ipairs(cache.tiles) do
-			if cache.sea and cache.sea[seaTile] then
-				for _, model in ipairs(seaTile:GetChildren()) do
-					if model:IsA("Model") then
-						local fc = DSHUtil.getAttr(model, "country")
-						if type(fc) == "string" and enemySet[fc] then
-							local ships = model:FindFirstChild("Ships")
-							local loaded = 0
-							if ships then
-								for _, ship in ipairs(ships:GetChildren()) do
-									if ship:IsA("ObjectValue") and (DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0) > 0 then
-										local ld = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
-										if type(ld) == "table" and #ld > 0 then loaded += 1 end
-									end
-								end
-							end
-							if loaded > 0 then
-								local sid = nameToIdx[seaTile.Name]
-								if sid then
-									for _, n in ipairs(adjIdx[sid]) do
-										if hexOf[n] == myHex then
-											local t = tileOf[n]
-											defendTiles[t.Name] = { tile = t, id = n }
-										end
-									end
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	for model, tileName in pairs(DSHState.defendGoal) do
-		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 or not defendTiles[tileName] then DSHState.defendGoal[model] = nil end
-	end
-	if next(defendTiles) ~= nil then
-		local threats = {}
-		for _, d in pairs(defendTiles) do threats[#threats + 1] = d end
-		table.sort(threats, function(a, b) return a.tile.Name < b.tile.Name end)
-		for _, d in ipairs(threats) do
-			local tileName = d.tile.Name
-			local assigned = 0
-			for _, u in ipairs(ownUnits) do
-				if DSHState.defendGoal[u.model] == tileName then assigned += 1 end
-			end
-			if assigned < 2 then
-				local candidates = {}
-				for _, u in ipairs(ownUnits) do
-					if not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and not DSHState.capitalGuard[u.model] and u.hp > 35 then
-						local dist = (u.tile.Position - d.tile.Position).Magnitude
-						if dist < 90 then candidates[#candidates + 1] = { u = u, d = dist } end
-					end
-				end
-				table.sort(candidates, function(a, b) return a.d < b.d end)
-				for _, c in ipairs(candidates) do
-					if assigned >= 2 then break end
-					DSHState.defendGoal[c.u.model] = tileName
-					assigned += 1
-				end
-			end
-			if assigned > 0 then BotStatus.reaction = "coast:" .. tileName .. "x" .. tostring(assigned) end
-		end
-	end
-
-	-- Naval embark: when at war with a coastal enemy, send a few healthy
-	-- divisions to a port that has free transport capacity. They march to the
-	-- port tile and hold it until the navy loads them on ships and sails.
-	local embarkPorts = {}
-	local portNames = {}
-	BotStatus.embark = ""
-	DSHState.lastCall.embarkPorts = {}
+	-- 4. Attack positions and the global front distance fields.
+	local attackOptions = {}
+	local frontDist, frontQueue = {}, {}
+	local frontFree, frontFreeQueue = {}, {}
 	if atWar then
-		local hasCoastalEnemy = false
-		for _, i in ipairs(landIdx) do
-			if enemyLand[i] then
-				for _, n in ipairs(adjIdx[i]) do
-					if cache.sea and cache.sea[tileOf[n]] then hasCoastalEnemy = true; break end
-				end
-				if hasCoastalEnemy then break end
-			end
-		end
-		if hasCoastalEnemy then
-			local cities = DSHUtil.getChild(country, "Cities")
-			if cities then
-				for _, city in ipairs(cities:GetChildren()) do
-					if DSHUtil.getAttr(city, "isPort") == true then
-						local port = city:FindFirstChild("Port")
-						local docked = port and port:FindFirstChild("DockedShips")
-						if docked then
-							local freeCap, totalCap = 0, 0
-							for _, ship in ipairs(docked:GetChildren()) do
-								if ship:IsA("ObjectValue") then
-									local cap = DSHUtil.getAttr(ship, "divisionCapacity", 0) or 0
-									if cap > 0 then
-										local ld = DSHUtil.jdec(DSHUtil.getAttr(ship, "loadedDivisions"), {})
-										if type(ld) ~= "table" then ld = {} end
-										totalCap += cap
-										if #ld < cap then freeCap += (cap - #ld) end
-									end
-								end
-							end
-							local tileName = DSHUtil.getAttr(city, "tileName")
-							local pid = tileName and nameToIdx[tostring(tileName)]
-							if pid and totalCap > 0 then
-								embarkPorts[#embarkPorts + 1] = { id = pid, name = tostring(tileName), freeCap = freeCap, totalCap = totalCap }
-								portNames[tostring(tileName)] = true
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	for model, portName in pairs(DSHState.embarkGoal) do
-		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 or not portNames[portName] then DSHState.embarkGoal[model] = nil end
-	end
-	if atWar and #embarkPorts > 0 then
-		local reserve = math.max(2, math.floor(#ownUnits * 0.3 + 0.5))
-		local available = math.max(0, #ownUnits - reserve)
-		local assignedByPort, totalAssigned = {}, 0
-		for _, u in ipairs(ownUnits) do
-			local pn = DSHState.embarkGoal[u.model]
-			if pn then
-				assignedByPort[pn] = (assignedByPort[pn] or 0) + 1
-				totalAssigned += 1
-			end
-		end
-		table.sort(embarkPorts, function(a, b)
-			if a.freeCap ~= b.freeCap then return a.freeCap > b.freeCap end
-			return a.name < b.name
-		end)
-		if totalAssigned < available and clock - DSHState.lastEmbarkAssign >= 1.0 then
-			DSHState.lastEmbarkAssign = clock
-			for _, p in ipairs(embarkPorts) do
-				if p.freeCap > 0 and totalAssigned < available then
-					local assigned = assignedByPort[p.name] or 0
-					local want = math.min(p.freeCap - assigned, available - totalAssigned, math.max(0, 12 - assigned))
-					if want > 0 then
-						local portPos = tileOf[p.id].Position
-						local candidates = {}
-						for _, u in ipairs(ownUnits) do
-							if not DSHState.embarkGoal[u.model] and not DSHState.capitalGuard[u.model] and u.hp > 45 and (u.state == "Idle" or u.state == "Moving") then
-								candidates[#candidates + 1] = u
-							end
-						end
-						table.sort(candidates, function(a, b)
-							local ar, br = DSHState.unitReserve[a.model] == true, DSHState.unitReserve[b.model] == true
-							if ar ~= br then return not ar end
-							return (a.tile.Position - portPos).Magnitude < (b.tile.Position - portPos).Magnitude
-						end)
-						local added = 0
-						for _, u in ipairs(candidates) do
-							if added >= want then break end
-							DSHState.embarkGoal[u.model] = p.name
-							assigned += 1
-							totalAssigned += 1
-							added += 1
-						end
-					end
-				end
-			end
-		end
-		if totalAssigned > 0 then
-			local names = {}
-			for _, p in ipairs(embarkPorts) do
-				local c = 0
-				for _, u in ipairs(ownUnits) do if DSHState.embarkGoal[u.model] == p.name then c += 1 end end
-				if c > 0 then
-					names[#names + 1] = tostring(c) .. "->" .. p.name
-					DSHState.lastCall.embarkPorts[p.name] = true
-				end
-			end
-			BotStatus.embark = table.concat(names, ",")
-		end
-	end
-
-	local attackOptions, stagingBorder = {}, {}
-	local stagingEnough = false
-	local guardPostSet = nil
-	local stagePostSet = nil
-	local dist, queue = {}, {}
-	local freeDist, freeQueue = {}, {}
-
-	local function bfs(outDist, outQueue, through)
-		local head = 1
-		while head <= #outQueue do
-			local cur = outQueue[head]; head += 1
-			local d = outDist[cur] + 1
-			for _, n in ipairs(adjIdx[cur]) do
-				if through[n] and outDist[n] == nil then
-					outDist[n] = d
-					outQueue[#outQueue + 1] = n
-				end
-			end
-		end
-	end
-
-	local function getGuardGroups(guardKey)
-		if DSHState.guardFrontCache.key == guardKey and (clock - DSHState.guardFrontCache.t) <= 8 and DSHState.guardFrontCache.groups then
-			return DSHState.guardFrontCache.groups
-		end
-		local byName, groups, coastTiles = {}, {}, {}
-		for _, i in ipairs(landIdx) do
-			if hexOf[i] == myHex then
-				local names, coast = nil, false
-				for _, n in ipairs(adjIdx[i]) do
-					if cache.sea and cache.sea[tileOf[n]] then
-						coast = true
-					else
-						local h = hexOf[n]
-						if h ~= "" and h ~= myHex then
-							local owner = DSHMap.colorToCountry[h]
-							if owner and owner ~= country.Name then
-								names = names or {}
-								names[owner] = true
-							end
-						end
-					end
-				end
-				if names then
-					for name in pairs(names) do
-						local g = byName[name]
-						if not g then g = { name = name, tiles = {}, weight = 0 }; byName[name] = g; groups[#groups + 1] = g end
-						g.tiles[#g.tiles + 1] = i
-					end
-				end
-				if coast then coastTiles[#coastTiles + 1] = i end
-			end
-		end
-		local maxW, maxRaw = 0, 0
-		for _, g in ipairs(groups) do
-			local obj = DSHMap.countryByName[g.name]
-			local w = math.max(1, countryPower(obj))
-			if enemySet[g.name] then w = w * 1.3 end
-			g.power = w
-			g.weight = w ^ 1.5
-			if g.weight > maxW then maxW = g.weight end
-			if w > maxRaw then maxRaw = w end
-		end
-		if #coastTiles > 0 then
-			local cw = maxRaw > 0 and maxRaw * 0.4 or 1
-			groups[#groups + 1] = { name = "coast", tiles = coastTiles, power = cw, weight = cw ^ 1.5 }
-		end
-		DSHState.guardFrontCache.t = clock; DSHState.guardFrontCache.key = guardKey; DSHState.guardFrontCache.groups = groups
-		return groups
-	end
-
-	local function pickGuardPosts(groups, wantCount, excludeEnemy, excludeName)
-		local active, totalW = {}, 0
-		for _, g in ipairs(groups) do
-			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) and g.name ~= excludeName then
-				active[#active + 1] = g
-				totalW += g.weight
-			end
-		end
-		local posts, postSet = {}, {}
-		if #active == 0 or totalW <= 0 or wantCount <= 0 then return posts, postSet end
-		local alloc, used = {}, 0
-		for _, g in ipairs(active) do
-			local k = math.floor(wantCount * g.weight / totalW + 0.5)
-			if k < 1 and #active <= wantCount then k = 1 end
-			if k > #g.tiles then k = #g.tiles end
-			alloc[g] = k
-			used += k
-		end
-		while used > wantCount do
-			local bestG, bestK = nil, 0
-			for _, g in ipairs(active) do
-				local k = alloc[g]
-				if k > 1 and k > bestK then bestG, bestK = g, k end
-			end
-			if not bestG then
-				for _, g in ipairs(active) do
-					local k = alloc[g]
-					if k > 0 and k > bestK then bestG, bestK = g, k end
-				end
-			end
-			if not bestG then break end
-			alloc[bestG] = alloc[bestG] - 1
-			used -= 1
-		end
-		while used < wantCount do
-			local added = false
-			for _, g in ipairs(active) do
-				if used >= wantCount then break end
-				if alloc[g] < #g.tiles then alloc[g] = alloc[g] + 1; used += 1; added = true end
-			end
-			if not added then break end
-		end
-		for _, g in ipairs(active) do
-			local k = alloc[g]
-			if k > 0 then
-				local tiles = g.tiles
-				if k >= #tiles then
-					for _, id in ipairs(tiles) do
-						if not postSet[id] then postSet[id] = true; posts[#posts + 1] = id end
-					end
-				else
-					table.sort(tiles, function(a, b)
-						local pa, pb = tileOf[a].Position, tileOf[b].Position
-						if pa.X ~= pb.X then return pa.X < pb.X end
-						return pa.Z < pb.Z
-					end)
-					for j = 1, k do
-						local idx = math.floor((j - 0.5) * #tiles / k) + 1
-						local id = tiles[math.clamp(idx, 1, #tiles)]
-						if not postSet[id] then postSet[id] = true; posts[#posts + 1] = id end
-					end
-				end
-			end
-		end
-		return posts, postSet
-	end
-
-	local function allocateGuardCounts(groups, wantCount, excludeEnemy, excludeName)
-		local active, totalW = {}, 0
-		for _, g in ipairs(groups) do
-			if #g.tiles > 0 and not (excludeEnemy and g.name ~= "coast" and enemySet[g.name]) and g.name ~= excludeName then
-				active[#active + 1] = g
-				totalW += g.weight
-			end
-		end
-		local counts = {}
-		if #active == 0 or totalW <= 0 or wantCount <= 0 then return counts, active end
-		table.sort(active, function(a, b)
-			if a.weight ~= b.weight then return a.weight > b.weight end
-			return a.name < b.name
-		end)
-		local used = 0
-		if wantCount >= #active then
-			for _, g in ipairs(active) do counts[g.name] = 1 end
-			used = #active
-		end
-		local remain = wantCount - used
-		if remain > 0 then
-			local given = 0
-			for _, g in ipairs(active) do
-				local k = math.floor(remain * g.weight / totalW)
-				counts[g.name] = (counts[g.name] or 0) + k
-				given += k
-			end
-			local left = remain - given
-			for k = 1, left do
-				local g = active[((k - 1) % #active) + 1]
-				counts[g.name] = counts[g.name] + 1
-			end
-		end
-		return counts, active
-	end
-
-	local function assignGuardGroups(counts, active, candidates)
-		local fields, sets, fieldsFree = {}, {}, {}
-		for _, g in ipairs(active or {}) do
-			local c = counts and counts[g.name] or 0
-			if c > 0 then
-				local set, dist, q = {}, {}, {}
-				for _, id in ipairs(g.tiles) do
-					set[id] = true
-					if dist[id] == nil then dist[id] = 0; q[#q + 1] = id end
-				end
-				bfs(dist, q, passArr)
-				fields[g.name] = dist
-				sets[g.name] = set
-				local fdist, fq = {}, {}
-				for _, id in ipairs(g.tiles) do
-					if freeArr[id] and fdist[id] == nil then fdist[id] = 0; fq[#fq + 1] = id end
-				end
-				if #fq > 0 then bfs(fdist, fq, freeArr) end
-				fieldsFree[g.name] = fdist
-			end
-		end
-		DSHState.guardFrontCache.groupFields = fields
-		DSHState.guardFrontCache.groupFreeFields = fieldsFree
-		DSHState.guardFrontCache.tileSets = sets
-		local assignedCount = {}
-		for _, u in ipairs(candidates) do
-			local prev = DSHState.guardGoal[u.model]
-			if prev and (counts[prev] or 0) > 0 and (assignedCount[prev] or 0) < counts[prev] then
-				assignedCount[prev] = (assignedCount[prev] or 0) + 1
-			else
-				DSHState.guardGoal[u.model] = nil
-			end
-		end
-		for _, u in ipairs(candidates) do
-			if DSHState.guardGoal[u.model] == nil then
-				local bestName, bestD = nil, nil
-				for _, g in ipairs(active or {}) do
-					local c = counts[g.name] or 0
-					if (assignedCount[g.name] or 0) < c then
-						local d = fields[g.name] and fields[g.name][u.id] or 1e9
-						if bestD == nil or d < bestD then bestD = d; bestName = g.name end
-					end
-				end
-				if bestName then
-					DSHState.guardGoal[u.model] = bestName
-					assignedCount[bestName] = (assignedCount[bestName] or 0) + 1
-				end
-			end
-		end
-	end
-
-	local enemyFields = {}
-	local enemyCapitalFields = {}
-	local enemyList = {}
-	local primaryEnemy = nil
-
-	if atWar then
-		-- 3a. Attack positions: passable tiles next to enemy land. The same pass
-		-- seeds every enemy front (one pass for all enemies, not one per enemy).
-		local seeds = {}
 		for _, i in ipairs(landIdx) do
 			local opts = nil
 			for _, n in ipairs(adjIdx[i]) do
@@ -3286,331 +2928,657 @@ local function managerArmyMovement(country)
 			if opts then
 				attackOptions[i] = opts
 				if passArr[i] then
-					for _, n in ipairs(opts) do
-						local nm = enemyOfTile[n]
-						if nm then
-							local set = seeds[nm]
-							if not set then set = {}; seeds[nm] = set end
-							set[i] = true
-						end
-					end
-					dist[i] = 0
-					queue[#queue + 1] = i
+					frontDist[i] = 0
+					frontQueue[#frontQueue + 1] = i
 					if freeArr[i] then
-						freeDist[i] = 0
-						freeQueue[#freeQueue + 1] = i
+						frontFree[i] = 0
+						frontFreeQueue[#frontFreeQueue + 1] = i
 					end
 				end
 			end
 		end
-		bfs(dist, queue, passArr)
-		bfs(freeDist, freeQueue, freeArr)
+		if #frontQueue > 0 then bfs(frontDist, frontQueue, passArr) end
+		if #frontFreeQueue > 0 then bfs(frontFree, frontFreeQueue, freeArr) end
+	end
 
-		-- War allocation: every land-reachable enemy gets a share of the army
-		-- proportional to its strength (divisions, factories, territory). Each
-		-- enemy has its own distance field so its divisions march to its front.
-		local enemyPower, powerSum = {}, 0
-		for _, name in ipairs(enemies) do
-			local seedSet = seeds[name]
-			if seedSet then
-				enemyList[#enemyList + 1] = name
-				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
-				local pw = math.max(1, countryPower(obj))
-				enemyPower[name] = pw
-				powerSum += pw
-				if #enemyList > 1 then
-					local eDist, eFree, q, fq = {}, {}, {}, {}
-					for seed in pairs(seedSet) do
-						eDist[seed] = 0
-						q[#q + 1] = seed
-						if freeArr[seed] then eFree[seed] = 0; fq[#fq + 1] = seed end
-					end
-					bfs(eDist, q, passArr)
-					bfs(eFree, fq, freeArr)
-					enemyFields[name] = { dist = eDist, freeDist = eFree }
-				end
+	-- 5. Fields for specific goal tiles (capital, retreat, staging, targets).
+	local goalFields = {}
+	local function getGoalField(goalId)
+		local f = goalFields[goalId]
+		if f then return f end
+		local freeDist, passDist = {}, {}
+		if freeArr[goalId] then
+			freeDist[goalId] = 0
+			bfs(freeDist, { goalId }, freeArr)
+		end
+		if passArr[goalId] then
+			passDist[goalId] = 0
+			bfs(passDist, { goalId }, passArr)
+		end
+		f = { freeDist = freeDist, dist = passDist }
+		goalFields[goalId] = f
+		return f
+	end
+	local function getTargetField(tid)
+		local f = goalFields[tid]
+		if f then return f end
+		local freeDist, passDist = {}, {}
+		local fq, pq = {}, {}
+		for _, n in ipairs(adjIdx[tid]) do
+			if passArr[n] then
+				if passDist[n] == nil then passDist[n] = 0; pq[#pq + 1] = n end
+				if freeArr[n] and freeDist[n] == nil then freeDist[n] = 0; fq[#fq + 1] = n end
 			end
 		end
-		if #enemyList == 1 then
-			enemyFields[enemyList[1]] = { dist = dist, freeDist = freeDist }
-		end
-		local function fieldDist(name, tileId)
-			local f = enemyFields[name]
-			if f then
-				local d = f.freeDist[tileId]
-				if d == nil then d = f.dist[tileId] end
-				if d == nil then return 1e9 end
-				return d
-			end
-			local d = freeDist[tileId]
-			if d == nil then d = dist[tileId] end
-			if d == nil then return 1e9 end
-			return d
-		end
-		-- Only land-reachable enemies get attackers. Enemies across the sea
-		-- (no land border at all) cannot be attacked by marching divisions, so
-		-- they are fought by transports while the army guards every front.
-		local reachableEnemies = {}
-		for _, name in ipairs(enemyList) do
-			for _, u in ipairs(ownUnits) do
-				if fieldDist(name, u.id) < 1e8 then
-					reachableEnemies[#reachableEnemies + 1] = name
-					break
-				end
-			end
-		end
-		enemyList = reachableEnemies
-		powerSum = 0
-		for _, name in ipairs(enemyList) do powerSum += (enemyPower[name] or 1) end
-		-- Main objective: enemy capital. Build a distance field to the capital
-		-- of every reachable enemy so divisions march straight there instead of
-		-- being re-routed to guard posts and random own tiles.
-		local enemyCapitalNames = {}
-		for _, name in ipairs(enemyList) do
-			local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
-			local cities = obj and DSHUtil.getChild(obj, "Cities")
-			local capId, fallbackId = nil, nil
-			if cities then
-				for _, city in ipairs(cities:GetChildren()) do
-					local tn = DSHUtil.getAttr(city, "tileName")
-					local cid = tn and nameToIdx[tostring(tn)]
-					if cid and enemyLand[cid] then
-						if DSHUtil.getAttr(city, "isCapital") == true then capId = cid; break end
-						fallbackId = fallbackId or cid
-					end
-				end
-			end
-			capId = capId or fallbackId
-			if capId then
-				local cd, cf = {}, {}
-				cd[capId] = 0
-				local cq = { capId }
-				bfs(cd, cq, passArr)
-				if freeArr[capId] then
-					cf[capId] = 0
-					local cfq = { capId }
-					bfs(cf, cfq, freeArr)
-				end
-				enemyCapitalFields[name] = { dist = cd, freeDist = cf }
-				enemyCapitalNames[name] = tostring(tileOf[capId].Name)
-			end
-		end
-		-- Multiple wars: pick one primary enemy (the easiest nearby one with a
-		-- direct land border first) and concentrate the strike force there, while
-		-- the rest of the army guards the other fronts.
-		local ownBorder = {}
-		for _, name in ipairs(enemyList) do
-			local cnt = 0
-			local set = seeds[name]
-			if set then
-				for seed in pairs(set) do
-					if hexOf[seed] == myHex then cnt += 1 end
-				end
-			end
-			ownBorder[name] = cnt
-		end
-		primaryEnemy = enemyList[1]
-		local explicitPrimary = false
-		if type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" then
-			for _, name in ipairs(enemyList) do if name == Config.TargetCountry then primaryEnemy = name; explicitPrimary = true; break end end
-		end
-		if #enemyList > 1 and not explicitPrimary then
-			local bestScore = math.huge
-			for _, name in ipairs(enemyList) do
-				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
-				local divs = tonumber(DSHUtil.getAttr(obj, "divisions", 1)) or 1
-				local tiles = tonumber(DSHUtil.getAttr(obj, "tiles", DSHUtil.getAttr(obj, "tileCount", 1))) or 1
-				local factories = tonumber(DSHUtil.getAttr(obj, "factories", 0)) or 0
-				local strength = divs * 2 + tiles * 0.25 + factories * 1.5
-				local minDist = 1e9
-				for _, u in ipairs(ownUnits) do
-					local d = fieldDist(name, u.id)
-					if d < minDist then minDist = d end
-				end
-				local score = strength + math.min(minDist, 50) * 0.3
-				if (ownBorder[name] or 0) > 0 then score -= 1000 + math.min(ownBorder[name], 50) * 2 end
-				if score < bestScore then bestScore = score; primaryEnemy = name end
-			end
-		end
-		local total = #ownUnits
-		BotStatus.warPlan = ""
-		if total > 0 then
-			-- Guards scale with neighbour strength, but the primary enemy does
-			-- not inflate the reserve: its front is covered by attackers.
-			local guardKey = country.Name .. "|" .. table.concat(enemyList, ",") .. "|" .. tostring(cache.version)
-			local groups = getGuardGroups(guardKey)
-			local myPower = math.max(1, countryPower(country))
-			local maxNeighborPower = 0
-			for _, g in ipairs(groups) do
-				if g.name ~= "coast" and not enemySet[g.name] and (g.power or 0) > maxNeighborPower then maxNeighborPower = g.power or 0 end
-			end
-			local ratio = maxNeighborPower / (myPower + maxNeighborPower)
-			local guardShare = math.clamp(0.2 + 0.3 * ratio, 0.2, 0.45)
-			local embarkedNow = 0
-			for _, u in ipairs(ownUnits) do
-				if DSHState.embarkGoal[u.model] ~= nil then embarkedNow += 1 end
-			end
-			local reserveCount = 0
-			if #enemyList == 0 then
-				reserveCount = math.max(0, total - embarkedNow)
-			else
-				reserveCount = 0
-			end
-			local capGuardCount = 0
-			for _, u in ipairs(ownUnits) do if DSHState.capitalGuard[u.model] then capGuardCount += 1 end end
-			guardPostSet = nil
-			local reserveSet = {}
-			if reserveCount > 0 then
-				local cand = {}
-				for _, u in ipairs(ownUnits) do
-					if DSHState.embarkGoal[u.model] == nil and not DSHState.capitalGuard[u.model] then
-						local wasReserve = DSHState.unitReserve[u.model] == true
-						local d = freeDist[u.id] or dist[u.id] or 1e9
-						local prio = wasReserve and 3 or 1
-						cand[#cand + 1] = { model = u.model, prio = prio, d = d }
-					end
-				end
-				table.sort(cand, function(a, b)
-					if a.prio ~= b.prio then return a.prio > b.prio end
-					if a.d ~= b.d then return a.d > b.d end
-					return tostring(a.model.Name) < tostring(b.model.Name)
-				end)
-				for k = 1, math.min(reserveCount, #cand) do reserveSet[cand[k].model] = true end
-			end
-			table.clear(DSHState.unitReserve)
-			for m in pairs(reserveSet) do DSHState.unitReserve[m] = true end
-			local frontTotal = math.max(0, total - reserveCount - embarkedNow - capGuardCount)
-			local quota = {}
-			for _, name in ipairs(enemyList) do quota[name] = 0 end
-			if frontTotal > 0 and #enemyList > 0 then
-				local focusName = primaryEnemy
-				if not focusName or quota[focusName] == nil then focusName = enemyList[1] end
-				quota[focusName] = frontTotal
-			end
-			local prevAssign = {}
-			for _, u in ipairs(ownUnits) do prevAssign[u.model] = DSHState.unitWarTarget[u.model] end
-			table.clear(DSHState.unitWarTarget)
-			local counts = {}
-			for _, name in ipairs(enemyList) do counts[name] = 0 end
-			local assign = {}
-			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and not DSHState.capitalGuard[u.model] and DSHState.embarkGoal[u.model] == nil then
-					local prev = prevAssign[u.model]
-					if prev and counts[prev] ~= nil and counts[prev] < quota[prev] and fieldDist(prev, u.id) < 1e8 then
-						assign[u.model] = prev
-						counts[prev] += 1
-					end
-				end
-			end
-			for _, u in ipairs(ownUnits) do
-				if not assign[u.model] and not reserveSet[u.model] and not DSHState.capitalGuard[u.model] and DSHState.embarkGoal[u.model] == nil then
-					local bestName, bestD = nil, 1e8
-					for _, name in ipairs(enemyList) do
-						if counts[name] < quota[name] then
-							local d = fieldDist(name, u.id)
-							if d < bestD then bestD = d; bestName = name end
+		if #pq > 0 then bfs(passDist, pq, passArr) end
+		if #fq > 0 then bfs(freeDist, fq, freeArr) end
+		f = { freeDist = freeDist, dist = passDist }
+		goalFields[tid] = f
+		return f
+	end
+
+	-- 6. Peace staging: line up on the border of the war target.
+	local stageSet, stageFree, stagePass = nil, nil, nil
+	if not atWar and Config.PrepareWar ~= false then
+		local prepObj, prepName = getPrepareTarget(country)
+		if prepObj and prepName then
+			local targetColor = DSHUtil.getAttr(prepObj, "color")
+			local targetHex = typeof(targetColor) == "Color3" and targetColor:ToHex() or nil
+			if targetHex and targetHex ~= myHex then
+				stageSet = {}
+				stageFree, stagePass = {}, {}
+				local fq, pq = {}, {}
+				for _, i in ipairs(landIdx) do
+					if hexOf[i] == targetHex then
+						for _, n in ipairs(adjIdx[i]) do
+							if passArr[n] and not stageSet[n] then
+								stageSet[n] = true
+								if stagePass[n] == nil then stagePass[n] = 0; pq[#pq + 1] = n end
+								if freeArr[n] and stageFree[n] == nil then stageFree[n] = 0; fq[#fq + 1] = n end
+							end
 						end
 					end
-					if bestName then
-						assign[u.model] = bestName
-						counts[bestName] += 1
+				end
+				if #pq > 0 then bfs(stagePass, pq, passArr) end
+				if #fq > 0 then bfs(stageFree, fq, freeArr) end
+				if next(stageSet) == nil then stageSet = nil end
+			end
+		end
+	end
+
+	-- 7. Retreat goals for weakened divisions (heal on a safe own tile).
+	local function findRetreatTile(u)
+		local q = { u.id }
+		local dist = { [u.id] = 0 }
+		local parent = {}
+		local head = 1
+		local best, bestScore = nil, -math.huge
+		while head <= #q do
+			local cur = q[head]; head += 1
+			local d = dist[cur]
+			if d >= 1 and hexOf[cur] == myHex and freeArr[cur] and not threatenedTile[cur] then
+				local score = 100 - d * 5
+				if ownCityTiles[cur] then score += 35 end
+				if cur == capitalId then score += 10 end
+				if score > bestScore then best = cur; bestScore = score end
+			end
+			if d < 7 then
+				for _, n in ipairs(adjIdx[cur]) do
+					if dist[n] == nil and freeArr[n] and passArr[n] then
+						dist[n] = d + 1
+						parent[n] = cur
+						q[#q + 1] = n
 					end
 				end
 			end
-			local unassigned = 0
-			for _, u in ipairs(ownUnits) do
-				if not reserveSet[u.model] and not assign[u.model] and DSHState.embarkGoal[u.model] == nil and not DSHState.capitalGuard[u.model] then
-					reserveSet[u.model] = true
-					unassigned += 1
+		end
+		if not best then return nil end
+		local path = { tileOf[best] }
+		local node = best
+		while parent[node] do
+			node = parent[node]
+			table.insert(path, 1, tileOf[node])
+		end
+		return best, path
+	end
+	for model in pairs(DSHState.retreatGoal) do
+		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then
+			DSHState.retreatGoal[model] = nil
+		end
+	end
+
+	-- 8. Combat planner: evaluate attacks with the game's own combat formula.
+	local troopCommon = DSHModules.TroopCommon
+	local function statsBetween(attacker, defender)
+		if troopCommon and troopCommon.CalculateStatsAgainstTroop then
+			local ok, res = pcall(troopCommon.CalculateStatsAgainstTroop, { instance = attacker }, { instance = defender }, false)
+			if ok and type(res) == "table" and type(res.damageDealt) == "number" and type(res.damageTaken) == "number" then
+				return math.max(0.01, res.damageDealt), math.max(0.01, res.damageTaken)
+			end
+		end
+		local a = math.max(1, DSHUtil.getAttr(attacker, "attack", 4) or 4)
+		local d = math.max(1, DSHUtil.getAttr(defender, "attack", 4) or 4)
+		return a * 1.2, d * 1.2
+	end
+	local function adjacent(aId, bId)
+		for _, n in ipairs(adjIdx[aId] or {}) do
+			if n == bId then return true end
+		end
+		return false
+	end
+	local function planWorks(members, tid)
+		local emodel = enemyModelOn[tid]
+		if not emodel then return true end
+		if #members == 0 then return false end
+		local defHp = tonumber(DSHUtil.getAttr(emodel, "health", 100)) or 100
+		local curAtk = math.max(1, tonumber(DSHUtil.getAttr(emodel, "attackerCount", 0)) or 0)
+		local totalDealt = 0
+		local baseOut = {}
+		for k, u in ipairs(members) do
+			local dealt, taken = statsBetween(u.model, emodel)
+			totalDealt += dealt
+			baseOut[k] = taken * curAtk
+		end
+		if totalDealt <= 0 then return false end
+		local daysToKill = math.max(0.01, (defHp - 10) / totalDealt)
+		for k, u in ipairs(members) do
+			local hp = DSHUtil.getAttr(u.model, "health", 100) or 100
+			local incoming = baseOut[k] / #members
+			local daysToLive = math.max(0.01, (hp - 20) / math.max(0.01, incoming))
+			if daysToLive < daysToKill * 1.15 then return false end
+		end
+		return true
+	end
+
+	-- Clear stale attack assignments.
+	for model, tid in pairs(DSHState.attackAssign) do
+		if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= ATTACK_MIN_HP
+			or not enemyModelOn[tid] or (clock - (DSHState.attackAssignAt[model] or 0)) > 25 then
+			DSHState.attackAssign[model] = nil
+			DSHState.attackAssignAt[model] = nil
+		end
+	end
+
+	if atWar then
+		local targetScores = {}
+		local targetList = {}
+		for tid, emodel in pairs(enemyModelOn) do
+			if hexOf[tid] ~= nil then
+				local t = tileOf[tid]
+				local defHp = tonumber(DSHUtil.getAttr(emodel, "health", 100)) or 100
+				local score = 0
+				if defHp <= 45 then score += 90 elseif defHp <= 70 then score += 40 end
+				if DSHUtil.getAttr(t, "terrain") == "urban" then score += 45 end
+				if hexOf[tid] == myHex then score += 170 end
+				if ownCityTiles[tid] then score += 300 end
+				if cityThreat[tid] then score += 120 end
+				for _, n in ipairs(adjIdx[tid]) do
+					if ownCityTiles[n] then score += 160; break end
+				end
+				if tid == capitalId then score += 400 end
+				local nearest = 1e9
+				for _, u in ipairs(ownUnits) do
+					if u.hp > ATTACK_MIN_HP then
+						local d = (u.tile.Position - t.Position).Magnitude
+						if d < nearest then nearest = d end
+					end
+				end
+				if nearest < 1e9 then score -= nearest * 0.18 end
+				targetScores[tid] = { score = score, defHp = defHp, model = emodel }
+				targetList[#targetList + 1] = tid
+			end
+		end
+		table.sort(targetList, function(a, b)
+			local sa, sb = targetScores[a].score, targetScores[b].score
+			if sa ~= sb then return sa > sb end
+			return tostring(a) < tostring(b)
+		end)
+
+		-- Members already fighting/heading to each target stay on it.
+		local membersByTarget = {}
+		local assignedModels = {}
+		for _, u in ipairs(ownUnits) do
+			local tt = DSHUtil.getAttr(u.model, "targetTile")
+			if tt ~= nil then
+				local tid = nameToIdx[tostring(tt)]
+				if tid and enemyModelOn[tid] and u.hp > ATTACK_MIN_HP and not DSHState.capitalGuard[u.model] then
+					local list = membersByTarget[tid]
+					if not list then list = {}; membersByTarget[tid] = list end
+					list[#list + 1] = u
+					assignedModels[u.model] = true
 				end
 			end
-			if unassigned > 0 then
-				table.clear(DSHState.unitReserve)
-				for m in pairs(reserveSet) do DSHState.unitReserve[m] = true end
+		end
+		for model, tid in pairs(DSHState.attackAssign) do
+			if not assignedModels[model] and enemyModelOn[tid] then
+				local u = nil
+				for _, cand in ipairs(ownUnits) do
+					if cand.model == model then u = cand; break end
+				end
+				if u and u.hp > ATTACK_MIN_HP then
+					local list = membersByTarget[tid]
+					if not list then list = {}; membersByTarget[tid] = list end
+					list[#list + 1] = u
+					assignedModels[model] = true
+				end
 			end
-			local finalReserve = 0
-			for _ in pairs(reserveSet) do finalReserve += 1 end
-			local guardCounts, guardActive = allocateGuardCounts(groups, finalReserve, true)
-			local guardCands = {}
+		end
+
+		local squadMax = math.clamp(math.floor(tonumber(Config.SquadSize) or 3), 1, 5) + 1
+		if squadMax < 2 then squadMax = 2 end
+		local plannedTargets = {}
+		local plannedCount = 0
+		for _, tid in ipairs(targetList) do
+			if plannedCount >= 6 then break end
+			local info = targetScores[tid]
+			local members = membersByTarget[tid] or {}
+			local memberSet = {}
+			for _, m in ipairs(members) do memberSet[m.model] = true end
+			-- Adjacent available units, strongest first.
+			local avail = {}
 			for _, u in ipairs(ownUnits) do
-				if reserveSet[u.model] and DSHState.embarkGoal[u.model] == nil then guardCands[#guardCands + 1] = u end
+				if not memberSet[u.model] and not assignedModels[u.model] and not DSHState.capitalGuard[u.model]
+					and not DSHState.retreatGoal[u.model] and u.hp > ATTACK_MIN_HP
+					and u.state ~= "Attacking" and u.state ~= "Defending" then
+					if adjacent(u.id, tid) then
+						avail[#avail + 1] = u
+					end
+				end
 			end
-			assignGuardGroups(guardCounts, guardActive, guardCands)
-			for m, name in pairs(assign) do DSHState.unitWarTarget[m] = name end
-			local plan = {}
-			for _, name in ipairs(enemyList) do
-				local c = counts[name] or 0
-				if c > 0 then plan[#plan + 1] = name .. ":" .. tostring(c) end
+			table.sort(avail, function(a, b)
+				local da, db = statsBetween(a.model, info.model)
+				if da ~= db then return da > db end
+				if a.hp ~= b.hp then return a.hp > b.hp end
+				return tostring(a.model.Name) < tostring(b.model.Name)
+			end)
+			local idx = 1
+			while #members < squadMax and idx <= #avail and not planWorks(members, tid) do
+				members[#members + 1] = avail[idx]
+				memberSet[avail[idx].model] = true
+				idx += 1
 			end
-			local capName = enemyCapitalNames[primaryEnemy]
-			if capName then plan[#plan + 1] = "cap=" .. capName end
-			BotStatus.warPlan = table.concat(plan, ",")
+			local works = planWorks(members, tid)
+			local critical = info.score >= 160
+			if works or (critical and #members > 0) then
+				if #members > 0 then
+					plannedTargets[tid] = true
+					plannedCount += 1
+					for _, m in ipairs(members) do
+						DSHState.attackAssign[m.model] = tid
+						if not DSHState.attackAssignAt[m.model] or DSHState.attackAssignAt[m.model] < clock - 1 then
+							DSHState.attackAssignAt[m.model] = clock
+						end
+						assignedModels[m.model] = true
+					end
+				end
+			end
 		end
-	else
-		-- 3b. Peace preparation: most divisions line up on the target border,
-		-- the rest guard every other front weighted by neighbour strength.
-		local guardKey = country.Name .. "|peace|" .. table.concat(stagingList, ",") .. "|" .. tostring(cache.version)
-		local groups = getGuardGroups(guardKey)
-		local prepObj, prepName = nil, nil
-		if Config.PrepareWar ~= false then prepObj, prepName = getPrepareTarget(country) end
-		local targetGroup = nil
-		if prepName then
-			for _, g in ipairs(groups) do
-				if g.name == prepName then targetGroup = g; break end
+
+		-- Critical targets (our city / capital under attack): pull the nearest
+		-- available divisions toward them even if none are adjacent yet.
+		for _, tid in ipairs(targetList) do
+			local info = targetScores[tid]
+			if info.score >= 200 then
+				local members = membersByTarget[tid] or {}
+				local have = 0
+				for model in pairs(DSHState.attackAssign) do
+					if DSHState.attackAssign[model] == tid then have += 1 end
+				end
+				if have < 2 then
+					local field = getTargetField(tid)
+					local cands = {}
+					for _, u in ipairs(ownUnits) do
+						if not assignedModels[u.model] and not DSHState.capitalGuard[u.model]
+							and not DSHState.retreatGoal[u.model] and u.hp > 35 then
+							local d = field.dist[u.id] or field.freeDist[u.id]
+							if d ~= nil and d <= 6 then
+								cands[#cands + 1] = { u = u, d = d }
+							end
+						end
+					end
+					table.sort(cands, function(a, b)
+						if a.d ~= b.d then return a.d < b.d end
+						return a.u.hp > b.u.hp
+					end)
+					for k = 1, math.min(2 - have, #cands) do
+						local u = cands[k].u
+						DSHState.attackAssign[u.model] = tid
+						DSHState.attackAssignAt[u.model] = clock
+						assignedModels[u.model] = true
+					end
+				end
 			end
 		end
+
+		-- Summary for debug.
+		local plan = {}
+		for _, name in ipairs(enemies) do
+			local c = 0
+			for model, tid in pairs(DSHState.attackAssign) do
+				if model.Parent and enemyOfTile[tid] == name then c += 1 end
+			end
+			if c > 0 then plan[#plan + 1] = name .. ":" .. tostring(c) end
+		end
+		if #plan == 0 then plan[#plan + 1] = "hold" end
+		BotStatus.warPlan = table.concat(plan, ",")
+	end
+
+	-- 9. Path builders. Every path is an array of tile instances, exactly what
+	--    the game's own client sends to MoveTroop:FireServer(path).
+	local function buildGradientPath(startId, freeDist, passDist, endTileId, claimed, blockFinal, preferId)
+		if startId == endTileId then return nil end
+		local path = { tileOf[startId] }
+		local cur = startId
+		local guard = 0
+		while cur ~= endTileId do
+			guard += 1
+			if guard > 95 then return nil end
+			local best, bestD = nil, nil
+			-- Stay on the current next step while it is still valid on the gradient:
+			-- this keeps moving divisions from flipping between equal routes.
+			if preferId and preferId ~= endTileId and cur == startId then
+				for _, n in ipairs(adjIdx[cur]) do
+					if n == preferId and freeArr[n] and not ((claimed[n] or 0) > 0) then
+						local curD = freeDist and freeDist[cur]
+						local pd = freeDist and freeDist[n]
+						if pd ~= nil and (curD == nil or pd <= curD) then
+							best = n; bestD = pd
+						elseif pd == nil and passDist then
+							local cd2, pd2 = passDist[cur], passDist[n]
+							if pd2 ~= nil and (cd2 == nil or pd2 <= cd2) then best = n; bestD = pd2 end
+						end
+						break
+					end
+				end
+			end
+			if not best then
+			for _, n in ipairs(adjIdx[cur]) do
+				if n == endTileId then
+					if not blockFinal or not ((claimed[n] or 0) > 0) then
+						best = n
+						bestD = -1
+						break
+					end
+				elseif freeArr[n] and not ((claimed[n] or 0) > 0) then
+					local d = freeDist and freeDist[n]
+					if d ~= nil and (bestD == nil or d < bestD) then
+						bestD = d
+						best = n
+					end
+				end
+			end
+			end
+			if not best then
+				local curD = passDist and passDist[cur]
+				if curD and curD > 0 then
+					for _, n in ipairs(adjIdx[cur]) do
+						if freeArr[n] and not ((claimed[n] or 0) > 0) then
+							local d = passDist[n]
+							if d ~= nil and d < curD and (bestD == nil or d < bestD) then
+								bestD = d
+								best = n
+							end
+						end
+					end
+				end
+			end
+			if not best then return nil end
+			path[#path + 1] = tileOf[best]
+			cur = best
+			if #path >= 96 then return nil end
+		end
+		if #path < 2 then return nil end
+		return path
+	end
+
+	local function buildFieldPathToZero(startId, freeDist, passDist, claimed, preferId)
+		if not freeDist and not passDist then return nil end
+		local path = { tileOf[startId] }
+		local cur = startId
+		local guard = 0
+		while true do
+			guard += 1
+			if guard > 95 then return nil end
+			local curFree = freeDist and freeDist[cur]
+			local curPass = passDist and passDist[cur]
+			if curFree == 0 or (curFree == nil and curPass == 0) then break end
+			local best, bestD = nil, nil
+			if preferId and cur == startId then
+				for _, n in ipairs(adjIdx[cur]) do
+					if n == preferId and freeArr[n] and not ((claimed[n] or 0) > 0) then
+						local pd = freeDist and freeDist[n]
+						if pd ~= nil and (curFree == nil or pd <= curFree) then best = n; bestD = pd
+						elseif pd == nil and passDist then
+							local pd2 = passDist[n]
+							if pd2 ~= nil and (curPass == nil or pd2 <= curPass) then best = n; bestD = pd2 end
+						end
+						break
+					end
+				end
+			end
+			if not best then
+			if curFree ~= nil and curFree > 0 then
+				for _, n in ipairs(adjIdx[cur]) do
+					if freeArr[n] and not ((claimed[n] or 0) > 0) then
+						local d = freeDist[n]
+						if d ~= nil and d < curFree and (bestD == nil or d < bestD) then
+							bestD = d
+							best = n
+						end
+					end
+				end
+			end
+			if not best and curPass ~= nil and curPass > 0 then
+				for _, n in ipairs(adjIdx[cur]) do
+					if freeArr[n] and not ((claimed[n] or 0) > 0) then
+						local d = passDist[n]
+						if d ~= nil and d < curPass and (bestD == nil or d < bestD) then
+							bestD = d
+							best = n
+						end
+					end
+				end
+			end
+			end
+			if not best then return nil end
+			path[#path + 1] = tileOf[best]
+			cur = best
+			if #path >= 95 then break end
+		end
+		if #path < 2 then return nil end
+		return path
+	end
+
+	-- 10. Reservations: moving divisions keep their destination tile, new
+	--     orders reserve their own free destination.
+	local claimed = {}
+	for _, u in ipairs(ownUnits) do
+		if not isReadyUnit(u.model) then
+			local destName = nil
+			local cp = DSHUtil.getAttr(u.model, "currentPath")
+			if type(cp) == "string" then
+				local list = DSHUtil.jdec(cp, nil)
+				if type(list) == "table" and #list > 0 then destName = tostring(list[#list]) end
+			elseif type(cp) == "table" and #cp > 0 then
+				destName = tostring(cp[#cp])
+			end
+			if not destName then
+				local tt = DSHUtil.getAttr(u.model, "targetTile")
+				if tt ~= nil then destName = tostring(tt) end
+			end
+			if destName then
+				local tid = nameToIdx[destName]
+				if tid and freeArr[tid] then claimed[tid] = (claimed[tid] or 0) + 1 end
+			end
+		end
+	end
+
+	-- 11. Orders. Attackers and defenders first, then retreat/capture/march.
+	local ordered = {}
+	for _, u in ipairs(ownUnits) do ordered[#ordered + 1] = u end
+	local function orderPriority(u)
+		local p = 0
+		if DSHState.attackAssign[u.model] then p += 100 end
+		if DSHState.capitalGuard[u.model] then p += 80 end
+		if DSHState.retreatGoal[u.model] then p += 60 end
+		if u.hp <= 40 then p += 15 end
+		return p
+	end
+	table.sort(ordered, function(a, b)
+		local pa, pb = orderPriority(a), orderPriority(b)
+		if pa ~= pb then return pa > pb end
+		if a.hp ~= b.hp then return a.hp > b.hp end
+		return tostring(a.model.Name) < tostring(b.model.Name)
+	end)
+
+	local orderedTiles = {}
+	local actions = 0
+	local maxActions = 40
+	for _, u in ipairs(ordered) do
+		if actions >= maxActions then break end
+		local tileId = u.id
+		if orderedTiles[tileId] then continue end
+		local model = u.model
+		local hp = u.hp
+		if hp > 0 then
+			local ready = isReadyUnit(model)
+			local moving = isMovingUnit(model)
+			local ttName = DSHUtil.getAttr(model, "targetTile")
+			local ttId = ttName ~= nil and nameToIdx[tostring(ttName)] or nil
+			local path, destId, blockFinal = nil, nil, true
+
+			-- Retreat (heal) when badly wounded and not in active combat.
+			local rgoal = DSHState.retreatGoal[model]
+			if hp <= RETREAT_HP and (u.state ~= "Attacking" and u.state ~= "Defending" or DSHUtil.getAttr(model, "dieOnNextRetreat") == false) then
+				if not rgoal then
+					local safeId, safePath = findRetreatTile(u)
+					if safeId then
+						DSHState.retreatGoal[model] = safeId
+						DSHState.retreatSetAt[model] = clock
+						rgoal = safeId
+					end
+				end
+			elseif rgoal and (hp >= 70 or not threatenedTile[tileId]) then
+				DSHState.retreatGoal[model] = nil
+				rgoal = nil
+			end
+			if rgoal and hp < 75 then
+				if tileId == rgoal then
+					DSHState.retreatGoal[model] = nil
+				else
+					local field = getGoalField(rgoal)
+					path = buildGradientPath(tileId, field.freeDist, field.dist, rgoal, claimed, true, ttId)
+					destId = rgoal
+				end
+			end
+
+			-- Capital guard.
+			if not path and not destId and DSHState.capitalGuard[model] and capitalId then
+				if tileId ~= capitalId then
+					local field = getGoalField(capitalId)
+					path = buildGradientPath(tileId, field.freeDist, field.dist, capitalId, claimed, true, ttId)
+					destId = capitalId
+				end
+			end
+
+			-- Assigned attack target.
+			if not path and not destId and atWar and DSHState.attackAssign[model] then
+				local tid = DSHState.attackAssign[model]
+				if enemyModelOn[tid] then
+					local field = getTargetField(tid)
+					path = buildGradientPath(tileId, field.freeDist, field.dist, tid, claimed, false, ttId)
+					destId = tid
+					blockFinal = false
+				else
+					DSHState.attackAssign[model] = nil
+				end
+			end
+
+			-- Capture an undefended enemy tile next to us.
+			if not path and not destId and atWar and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
+				local opts = attackOptions[tileId]
+				if opts then
+					local best, bestScore = nil, -math.huge
+					for _, n in ipairs(opts) do
+						if enemyLand[n] and not enemyModelOn[n] and not ((claimed[n] or 0) > 0) then
+							local sc = 0
+							if DSHUtil.getAttr(tileOf[n], "terrain") == "urban" then sc += 60 end
+							if ownCityTiles[n] then sc += 120 end
+							if hexOf[n] == myHex then sc += 40 end
+							if sc > bestScore then bestScore = sc; best = n end
+						end
+					end
+					if best then
+						path = { tileOf[tileId], tileOf[best] }
+						destId = best
+						blockFinal = true
+					end
+				end
+			end
+
+			-- March to the nearest front.
+			if not path and not destId and atWar and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
+				local fd = frontFree[tileId]
+				local pd = frontDist[tileId]
+				if (fd ~= nil and fd > 0) or (fd == nil and pd ~= nil and pd > 0) then
+					path = buildFieldPathToZero(tileId, frontFree, frontDist, claimed, ttId)
+					if path then destId = nameToIdx[path[#path].Name] end
+				end
+			end
+
+			-- Peace staging on the war target border.
+			if not path and not destId and not atWar and stageSet and DSHState.guardFrontCache.unitStage[model] then
+				if not stageSet[tileId] then
+					local sd = stageFree[tileId]
+					local sp = stagePass[tileId]
+					if (sd ~= nil and sd > 0) or (sd == nil and sp ~= nil and sp > 0) then
+						path = buildFieldPathToZero(tileId, stageFree, stagePass, claimed, ttId)
+						if path then destId = nameToIdx[path[#path].Name] end
+					end
+				end
+			end
+
+			if path and #path >= 2 and destId then
+				local nextName = path[2].Name
+				local alreadyGoing = moving and ttName ~= nil and tostring(ttName) == nextName
+				if not alreadyGoing then
+					local last = DSHState.lastTileOrder[tileId]
+					if not last or (clock - last) >= ORDER_TILE_COOLDOWN then
+						local ok = DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, path)
+						if ok then
+							DSHState.lastTileOrder[tileId] = clock
+							DSHState.lastTileOrderTarget[tileId] = destId
+							orderedTiles[tileId] = true
+							actions += 1
+							DSHUtil.markAction()
+							if blockFinal then
+								claimed[destId] = (claimed[destId] or 0) + 1
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- 12. Peace staging selection: ~60% of the army closest to the target border.
+	if not atWar and stageSet then
 		local totalUnits = #ownUnits
-		local stagePosts, stageSet = {}, {}
-		if targetGroup and totalUnits > 0 then
-			local stageTiles = {}
-			for _, id in ipairs(targetGroup.tiles) do
-				if freeArr[id] or (ownCount[id] or 0) > 0 then stageTiles[#stageTiles + 1] = id end
-			end
-			if #stageTiles > 0 then
-				local stageGroup = { name = targetGroup.name, tiles = stageTiles, weight = targetGroup.weight }
-				local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, #stageTiles)
-				stagePosts, stageSet = pickGuardPosts({ stageGroup }, wantStage, false)
-			end
-		end
-		stagePostSet = next(stageSet) ~= nil and stageSet or nil
-		local stageCount = 0
-		for _ in pairs(stageSet) do stageCount += 1 end
-		local guardWant = math.max(0, totalUnits - stageCount)
-		local guardCounts, guardActive = {}, {}
-		if guardWant > 0 then
-			local otherGroups = {}
-			for _, g in ipairs(groups) do
-				if g ~= targetGroup then
-					local usable = {}
-					for _, id in ipairs(g.tiles) do
-						if freeArr[id] or (ownCount[id] or 0) > 0 then usable[#usable + 1] = id end
-					end
-					if #usable > 0 then
-						otherGroups[#otherGroups + 1] = { name = g.name, tiles = usable, weight = g.weight }
-					end
-				end
-			end
-			guardCounts, guardActive = allocateGuardCounts(otherGroups, guardWant, false)
-		end
-		guardPostSet = nil
-		local stageDistTmp, stageQueueTmp = {}, {}
-		if stagePostSet then
-			for gid in pairs(stagePostSet) do
-				stageDistTmp[gid] = 0
-				stageQueueTmp[#stageQueueTmp + 1] = gid
-			end
-			bfs(stageDistTmp, stageQueueTmp, passArr)
-		end
+		local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, totalUnits)
 		local cand = {}
 		for _, u in ipairs(ownUnits) do
-			local wasStage = DSHState.guardFrontCache.unitStage[u.model] == true
-			local onStage = stagePostSet ~= nil and stagePostSet[u.id] == true
-			local d = stageDistTmp[u.id] or 1e9
-			local prio = 1
-			if wasStage and onStage then prio = 4
-			elseif wasStage then prio = 3
-			elseif onStage then prio = 2 end
-			cand[#cand + 1] = { model = u.model, prio = prio, d = d }
+			if not DSHState.capitalGuard[u.model] and u.hp > ATTACK_MIN_HP then
+				local was = DSHState.guardFrontCache.unitStage[u.model] == true
+				local on = stageSet[u.id] == true
+				local d = stageFree[u.id]
+				if d == nil then d = stagePass[u.id] end
+				if d == nil then d = 1e9 end
+				local prio = 1
+				if was and on then prio = 4
+				elseif was then prio = 3
+				elseif on then prio = 2 end
+				cand[#cand + 1] = { model = u.model, prio = prio, d = d, on = on }
+			end
 		end
 		table.sort(cand, function(a, b)
 			if a.prio ~= b.prio then return a.prio > b.prio end
@@ -3618,638 +3586,11 @@ local function managerArmyMovement(country)
 			return tostring(a.model.Name) < tostring(b.model.Name)
 		end)
 		table.clear(DSHState.guardFrontCache.unitStage)
-		for k = 1, math.min(stageCount, #cand) do DSHState.guardFrontCache.unitStage[cand[k].model] = true end
-		table.clear(DSHState.unitReserve)
-		if guardWant > 0 then
-			local guardCands = {}
-			for _, u in ipairs(ownUnits) do
-				if not DSHState.guardFrontCache.unitStage[u.model] then guardCands[#guardCands + 1] = u end
-			end
-			assignGuardGroups(guardCounts, guardActive, guardCands)
-		else
-			table.clear(DSHState.guardFrontCache.groupFields)
-			DSHState.guardFrontCache.groupFreeFields = {}
-			table.clear(DSHState.guardFrontCache.tileSets)
-		end
-	end
-	if not atWar or #enemyList == 0 then BotStatus.warPlan = "" end
-
-	-- Distance field toward our ports for the divisions assigned to embark.
-	local portDist, portFree = nil, nil
-	if next(DSHState.embarkGoal) ~= nil and #embarkPorts > 0 then
-		portDist, portFree = {}, {}
-		local pq, pfq = {}, {}
-		for _, p in ipairs(embarkPorts) do
-			if portDist[p.id] == nil then
-				portDist[p.id] = 0
-				pq[#pq + 1] = p.id
-				if freeArr[p.id] then portFree[p.id] = 0; pfq[#pfq + 1] = p.id end
-			end
-		end
-		bfs(portDist, pq, passArr)
-		bfs(portFree, pfq, freeArr)
-	end
-
-	-- Distance field toward the coast tiles threatened by enemy landings.
-	local defendDist, defendFree = nil, nil
-	if next(DSHState.defendGoal) ~= nil and next(defendTiles) ~= nil then
-		defendDist, defendFree = {}, {}
-		local dq, dfq = {}, {}
-		for _, d in pairs(defendTiles) do
-			if defendDist[d.id] == nil then
-				defendDist[d.id] = 0
-				dq[#dq + 1] = d.id
-				if freeArr[d.id] then defendFree[d.id] = 0; dfq[#dfq + 1] = d.id end
-			end
-		end
-		bfs(defendDist, dq, passArr)
-		bfs(defendFree, dfq, freeArr)
-	end
-
-	-- Distance field toward the guard posts on all our fronts.
-	local guardDist, guardFree = nil, nil
-	if guardPostSet and next(guardPostSet) ~= nil then
-		guardDist, guardFree = {}, {}
-		local gq, gfq = {}, {}
-		for gid in pairs(guardPostSet) do
-			guardDist[gid] = 0
-			gq[#gq + 1] = gid
-			if freeArr[gid] then guardFree[gid] = 0; gfq[#gfq + 1] = gid end
-		end
-		bfs(guardDist, gq, passArr)
-		bfs(guardFree, gfq, freeArr)
-	end
-
-	-- Distance field toward the staging posts on the target border.
-	local stageDist, stageFree = nil, nil
-	if stagePostSet and next(stagePostSet) ~= nil then
-		stageDist, stageFree = {}, {}
-		local sq, sfq = {}, {}
-		for sid in pairs(stagePostSet) do
-			stageDist[sid] = 0
-			sq[#sq + 1] = sid
-			if freeArr[sid] then stageFree[sid] = 0; sfq[#sfq + 1] = sid end
-		end
-		bfs(stageDist, sq, passArr)
-		bfs(stageFree, sfq, freeArr)
-	end
-
-	-- 4. Reservation: moving units keep their target tile, every new order
-	-- reserves its own, so two divisions never pick the same tile.
-	local claimed = {}
-	for _, u in ipairs(ownUnits) do
-		if not isReadyUnit(u.model) then
-			local tt = DSHUtil.getAttr(u.model, "targetTile")
-			if tt ~= nil then
-				local tid = nameToIdx[tostring(tt)]
-				if tid then claimed[tid] = (claimed[tid] or 0) + 1 end
-			end
-		end
-	end
-
-	-- 5. Flanking: a defender splits its damage between every attacker, so a
-	-- tile held by an enemy unit is only attacked when enough healthy neighbours
-	-- can hit it together — a lone attacker retreats at 20 health and the
-	-- defender heals back to full. A weakened enemy (<= 60 hp) is finished by
-	-- one healthy division alone: waiting for a second attacker lets it heal
-	-- back to full and retreat out of reach.
-	local attackPower = {}
-	if atWar then
-		for _, u in ipairs(ownUnits) do
-			if u.hp > 20.5 and u.state ~= "Attacking" and u.state ~= "Defending" and not DSHState.capitalGuard[u.model] then
-				for _, n in ipairs(adjIdx[u.id]) do
-					if enemyLand[n] and enemyModelOn[n] then
-						local entry = attackPower[n]
-						if not entry then entry = { count = 0, power = 0 }; attackPower[n] = entry end
-						entry.count += 1
-						entry.power += (u.hp - 20)
-					end
-				end
-			end
-		end
-	end
-
-	-- 5b. Squad planner: divisions are grouped into kill teams that gather around
-	-- one enemy tile and attack it together — two divisions beat a single
-	-- defender, while a lone attacker would just retreat. Targets prefer weak
-	-- defenders, urban tiles and enemy cities.
-	local squadSize = math.clamp(math.floor(tonumber(Config.SquadSize) or 3), 1, 5)
-	local squadTarget = {}
-	local squadTargets = {}
-	if atWar and Config.AutoSquads ~= false then
-		local priorityTiles = {}
-		for name in pairs(enemySet) do
-			local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
-			local cities = obj and DSHUtil.getChild(obj, "Cities")
-			if cities then
-				for _, city in ipairs(cities:GetChildren()) do
-					local tn = DSHUtil.getAttr(city, "tileName")
-					local cid = tn and nameToIdx[tostring(tn)]
-					if cid then priorityTiles[cid] = DSHUtil.getAttr(city, "isCapital") == true and 140 or 60 end
-				end
-			end
-		end
-		local candidates = {}
-		for _, n in ipairs(landIdx) do
-			if enemyLand[n] and enemyModelOn[n] then
-				local adjPassable = 0
-				for _, a in ipairs(adjIdx[n]) do
-					if passArr[a] then adjPassable += 1 end
-				end
-				local defModel = enemyModelOn[n]
-				local defHp = tonumber(DSHUtil.getAttr(defModel, "health", 100)) or 100
-				local nearest = 1e9
-				local tileEnemy = enemyOfTile[n]
-				for _, u in ipairs(ownUnits) do
-					if u.hp > 30 and not DSHState.capitalGuard[u.model] and not DSHState.defendGoal[u.model] and not DSHState.embarkGoal[u.model] and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == tileEnemy) then
-						local d = (u.tile.Position - tileOf[n].Position).Magnitude
-						if d < nearest then nearest = d end
-					end
-				end
-				if nearest < 1e8 and (adjPassable >= 2 or defHp <= 40 or squadSize <= 1) then
-					local score = (adjPassable >= 2) and 120 or -60
-					score -= defHp * 0.9
-					score += priorityTiles[n] or 0
-					if DSHUtil.getAttr(tileOf[n], "terrain") == "urban" then score += 70 end
-					score -= nearest * 0.2
-					local sticky = 0
-					for _, u in ipairs(ownUnits) do
-						if DSHState.squadAssign[u.model] == n then sticky += 1 end
-					end
-					if sticky > 0 then score += 70 + sticky * 25 end
-					candidates[#candidates + 1] = { id = n, score = score, defHp = defHp, model = defModel }
-				end
-			end
-		end
-		table.sort(candidates, function(a, b) return a.score > b.score end)
-		local assigned = {}
-		for model in pairs(DSHState.defendGoal) do assigned[model] = true end
-		for model in pairs(DSHState.embarkGoal) do assigned[model] = true end
-		for model in pairs(DSHState.squadAssign) do
-			if not model.Parent or (DSHUtil.getAttr(model, "health", 100) or 100) <= 0 then DSHState.squadAssign[model] = nil end
-		end
-		local maxTargets = 3
 		local picked = 0
-		for _, c in ipairs(candidates) do
-			if picked >= maxTargets then break end
-			local members, used = {}, {}
-			local cEnemy = enemyOfTile[c.id]
-			for _, u in ipairs(ownUnits) do
-				if not assigned[u.model] and not DSHState.capitalGuard[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and DSHState.squadAssign[u.model] == c.id and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
-					local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
-					if d < 170 then members[#members + 1] = u; used[u.model] = true end
-				end
-			end
-			if #members < squadSize then
-				local units = {}
-				for _, u in ipairs(ownUnits) do
-					if not assigned[u.model] and not used[u.model] and not DSHState.capitalGuard[u.model] and not DSHState.unitReserve[u.model] and u.hp > 30 and u.state ~= "Attacking" and u.state ~= "Defending" and (DSHState.unitWarTarget[u.model] == nil or DSHState.unitWarTarget[u.model] == cEnemy) then
-						local d = (u.tile.Position - tileOf[c.id].Position).Magnitude
-						if d < 150 then units[#units + 1] = { u = u, d = d } end
-					end
-				end
-				table.sort(units, function(a, b) return a.d < b.d end)
-				for _, e in ipairs(units) do
-					if #members >= squadSize then break end
-					members[#members + 1] = e.u
-					used[e.u.model] = true
-				end
-			end
-			local minMembers = math.min(2, squadSize)
-			if #members >= minMembers or (#members >= 1 and c.defHp <= 60) then
-				picked += 1
-				for _, u in ipairs(members) do
-					assigned[u.model] = true
-					squadTarget[u.model] = c.id
-					DSHState.squadAssign[u.model] = c.id
-				end
-				squadTargets[c.id] = { id = c.id, members = members, defHp = c.defHp, model = c.model }
-			else
-				for _, u in ipairs(members) do DSHState.squadAssign[u.model] = nil end
-			end
-		end
-		for _, u in ipairs(ownUnits) do
-			if DSHState.squadAssign[u.model] and not squadTarget[u.model] then DSHState.squadAssign[u.model] = nil end
-		end
-		for tid, entry in pairs(squadTargets) do
-			local aDist, aFree, aq, afq = {}, {}, {}, {}
-			for _, a in ipairs(adjIdx[tid]) do
-				if passArr[a] then
-					if aDist[a] == nil then aDist[a] = 0; aq[#aq + 1] = a end
-					if freeArr[a] and aFree[a] == nil then aFree[a] = 0; afq[#afq + 1] = a end
-				end
-			end
-			bfs(aDist, aq, passArr)
-			bfs(aFree, afq, freeArr)
-			entry.dist = aDist
-			entry.freeDist = aFree
-		end
-	end
-
-	local capitalDist, capitalFree = {}, {}
-	if capitalId then
-		capitalDist[capitalId] = 0
-		local cq = { capitalId }
-		bfs(capitalDist, cq, passArr)
-		if freeArr[capitalId] then
-			capitalFree[capitalId] = 0
-			local cfq = { capitalId }
-			bfs(capitalFree, cfq, freeArr)
-		end
-	end
-
-	local function stepToField(i, fDist, gDist, targetId)
-		if i == targetId then return nil end
-		local best, bestKey = nil, nil
-		for _, n in ipairs(adjIdx[i]) do
-			if freeArr[n] and not claimed[n] then
-				local key = nil
-				if fDist and fDist[n] ~= nil then
-					key = fDist[n]
-				elseif gDist and gDist[n] ~= nil and (gDist[i] == nil or gDist[n] < gDist[i]) then
-					key = 1000000 + gDist[n]
-				end
-				if key ~= nil and (bestKey == nil or key < bestKey) then
-					bestKey = key
-					best = n
-				end
-			end
-		end
-		return best
-	end
-
-	local function stepToGoal(i, passDist, freeDist)
-		if freeDist then
-			local best, bestD = nil, nil
-			for _, n in ipairs(adjIdx[i]) do
-				if freeArr[n] and not claimed[n] then
-					local d = freeDist[n]
-					if d ~= nil and (bestD == nil or d < bestD) then bestD = d; best = n end
-				end
-			end
-			if best then return best end
-		end
-		local cur = passDist and passDist[i]
-		if cur == nil or cur <= 0 then return nil end
-		local best, bestD = nil, cur
-		for _, n in ipairs(adjIdx[i]) do
-			if freeArr[n] and not claimed[n] then
-				local d = passDist[n]
-				if d ~= nil and d < bestD then bestD = d; best = n end
-			end
-		end
-		return best
-	end
-
-	local function pickTarget(i, unit)
-		if DSHState.capitalGuard[unit] then
-			if not capitalId or i == capitalId then return nil end
-			local step = stepToField(i, capitalFree, capitalDist, capitalId)
-			if step then return step end
-			return nil
-		end
-		local defendName = DSHState.defendGoal[unit]
-		if defendName then
-			local did = nameToIdx[defendName]
-			if did then
-				if i == did then return nil end
-				local step = stepToField(i, defendFree, defendDist, did)
-				if step then return step end
-				return nil
-			end
-		end
-		local portName = DSHState.embarkGoal[unit]
-		if portName then
-			local pid = nameToIdx[portName]
-			if pid then
-				if i == pid then return nil end
-				return stepToField(i, portFree, portDist, pid)
-			end
-		end
-		if not atWar then
-			if DSHState.guardFrontCache.unitStage[unit] then
-				if stagePostSet then
-					if stagePostSet[i] then return nil end
-					local step = stepToGoal(i, stageDist, stageFree)
-					if step then return step end
-				end
-				return nil
-			end
-			local goal = DSHState.guardGoal[unit]
-			local gs = goal and DSHState.guardFrontCache.tileSets[goal]
-			if gs then
-				if gs[i] then return nil end
-				local gf = DSHState.guardFrontCache.groupFields[goal]
-				if gf then
-					local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
-					local step = stepToGoal(i, gf, gfree)
-					if step then return step end
-				end
-			end
-			return nil
-		elseif DSHState.unitReserve[unit] then
-			local goal = DSHState.guardGoal[unit]
-			local gs = goal and DSHState.guardFrontCache.tileSets[goal]
-			if gs then
-				if gs[i] then return nil end
-				local gf = DSHState.guardFrontCache.groupFields[goal]
-				if gf then
-					local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
-					local step = stepToGoal(i, gf, gfree)
-					if step then return step end
-				end
-			end
-			return nil
-		end
-		local squadId = squadTarget[unit]
-		local squadEntry = squadId and squadTargets[squadId] or nil
-		local squadAdjacent = false
-		if squadEntry then
-			for _, n in ipairs(adjIdx[i]) do
-				if n == squadId then squadAdjacent = true; break end
-			end
-		end
-		if squadAdjacent then
-			local unitHp = DSHUtil.getAttr(unit, "health", 100) or 100
-			if unitHp > 20.5 then
-				local readyCount, readyPower = 0, 0
-				local function addAttacker(hp, tileId)
-					if hp > 20.5 and tileId then
-						for _, n in ipairs(adjIdx[tileId]) do
-							if n == squadId then
-								readyCount += 1
-								readyPower += hp - 20
-								return
-							end
-						end
-					end
-				end
-				for _, m in ipairs(squadEntry.members) do
-					if m.Parent then
-						local mid = nameToIdx[m.Parent.Name]
-						if mid then addAttacker(DSHUtil.getAttr(m, "health", 100) or 100, mid) end
-					end
-				end
-				for _, u in ipairs(ownUnits) do
-					if u.model ~= unit and squadTarget[u.model] ~= squadId then
-						addAttacker(u.hp, u.id)
-					end
-				end
-				local already = tonumber(DSHUtil.getAttr(squadEntry.model, "attackerCount", 0)) or 0
-				local defHp = tonumber(DSHUtil.getAttr(squadEntry.model, "health", 100)) or 100
-				local needPower = (defHp - 10) * 1.2 / math.max(1, readyCount)
-				local enough = (readyCount >= 1 and (readyPower >= needPower or unitHp >= 40 or defHp <= 45))
-					or readyCount >= 2
-					or already >= 1
-					or defHp <= 60
-					or (squadSize <= 1 and readyPower >= (defHp - 10) * 1.5)
-				if enough then return squadId end
-			end
-		end
-		local opts = attackOptions[i]
-		if opts then
-			-- Empty enemy tiles are captured by walking in. A tile held by an
-			-- enemy unit is attacked by ordering the move onto it; strong divisions
-			-- attack even alone, damaged ones wait for flankers.
-			local unitHp = DSHUtil.getAttr(unit, "health", 100) or 100
-			local canFight = unitHp > 20.5
-			local bestScore, best = -math.huge, nil
-			local myEnemy = DSHState.unitWarTarget[unit]
-			local function consider(n)
-				local defender = enemyModelOn[n]
-				local valid = false
-				if defender then
-					if canFight then
-						local entry = attackPower[n]
-						local count = entry and entry.count or 0
-						local power = entry and entry.power or 0
-						local already = tonumber(DSHUtil.getAttr(defender, "attackerCount", 0)) or 0
-						local defHp = tonumber(DSHUtil.getAttr(defender, "health", 100)) or 100
-						local need = (defHp - 10) * 1.2 / math.max(1, count)
-						valid = canFight and (power >= need
-							or already >= 1
-							or unitHp >= 28
-							or count >= 2
-							or defHp <= 70)
-					end
-				else
-					valid = not claimed[n]
-				end
-				if valid then
-					local score = attackScore(unit, defender, tileOf[n])
-					if score > bestScore then bestScore = score; best = n end
-				end
-			end
-			if myEnemy then
-				for _, n in ipairs(opts) do
-					if enemyOfTile[n] == myEnemy then consider(n) end
-				end
-			end
-			if best == nil then
-				for _, n in ipairs(opts) do
-					if enemyOfTile[n] ~= myEnemy then consider(n) end
-				end
-			end
-			if best then return best end
-		end
-		if squadEntry and not squadAdjacent then
-			local step = stepToField(i, squadEntry.freeDist, squadEntry.dist, -1)
-			if step then return step end
-		end
-		if squadAdjacent then return nil end
-		if stagingBorder[i] then return nil end
-		if stagingEnough then return nil end
-		if atWar and DSHState.unitReserve[unit] then return nil end
-		local myEnemy = DSHState.unitWarTarget[unit]
-		local field = myEnemy and (enemyCapitalFields[myEnemy] or enemyFields[myEnemy]) or nil
-		local function stepToward(fDist, gDist)
-			local best, bestKey = nil, nil
-			for _, n in ipairs(adjIdx[i]) do
-				if freeArr[n] and not claimed[n] then
-					local key = nil
-					if fDist[n] ~= nil then
-						key = fDist[n]
-					elseif gDist[n] ~= nil and (gDist[i] == nil or gDist[n] < gDist[i]) then
-						key = 1000000 + gDist[n]
-					end
-					if key ~= nil and (bestKey == nil or key < bestKey) then
-						bestKey = key
-						best = n
-					end
-				end
-			end
-			return best
-		end
-		local step = nil
-		if field then step = stepToward(field.freeDist, field.dist) end
-		if not step then step = stepToward(freeDist, dist) end
-		return step
-	end
-
-	-- 6. Orders: ready divisions obey immediately (stacked divisions on one tile
-	--    each get an order); moving divisions are re-routed only when the chosen
-	--    target changed.
-	local anyBusy = false
-	for _, u in ipairs(ownUnits) do
-		if u.state ~= nil and not READY_STATES[u.state] then anyBusy = true; break end
-	end
-
-	local orders = {}
-	local movingSeen = {}
-	for _, u in ipairs(ownUnits) do
-		if isReadyUnit(u.model) then
-			orders[#orders + 1] = { i = u.id, unit = u.model, ready = true }
-		elseif isMovingUnit(u.model) and not movingSeen[u.id] then
-			movingSeen[u.id] = true
-			orders[#orders + 1] = { i = u.id, unit = u.model, ready = false }
-		end
-	end
-
-	local actions = 0
-	local maxActions = 48
-	for _, order in ipairs(orders) do
-		if actions >= maxActions then break end
-		local i = order.i
-		local tile = tileOf[i]
-		local unit = order.unit
-		local readyUnit = order.ready and unit or nil
-		if not readyUnit and stagingBorder[i] then
-			DSHState.pendingOrder[tile] = nil
-		else
-			local last = readyUnit and DSHState.lastUnitOrder[unit] or DSHState.lastTileOrder[tile]
-			if not last or (clock - last) >= ORDER_COOLDOWN then
-				if readyUnit then
-					local pend = DSHState.pendingUnit[unit]
-					if pend then
-						local stillIdle = pend.model and pend.model.Parent == tile and isReadyUnit(pend.model)
-						if stillIdle then
-							if not anyBusy and pend.fmt == MOVE_FORMATS[DSHState.moveFormatIndex] then
-								DSHState.moveFormatFails += 1
-								if DSHState.moveFormatFails >= 2 then
-									DSHState.moveFormatFails = 0
-									if DSHState.moveFormatIndex >= #MOVE_FORMATS then
-										DSHState.moveFormatIndex = 1
-										if not DSHState.moveFallback then
-											DSHState.moveFallback = true
-											BotStatus.note = "group AI fallback"
-										end
-									else
-										DSHState.moveFormatIndex += 1
-										BotStatus.note = "MoveTroop: " .. MOVE_FORMATS[DSHState.moveFormatIndex]
-									end
-								end
-							else
-								DSHState.moveFormatFails = 0
-							end
-						end
-						DSHState.pendingUnit[unit] = nil
-					end
-				end
-
-				local ownClaim = nil
-				if not readyUnit then
-					local tt = DSHUtil.getAttr(unit, "targetTile")
-					if tt ~= nil then
-						ownClaim = nameToIdx[tostring(tt)]
-						if ownClaim and claimed[ownClaim] then claimed[ownClaim] -= 1 end
-					end
-				end
-
-				local target = pickTarget(i, unit)
-				local keepMove = false
-				if not readyUnit then
-					local tt = DSHUtil.getAttr(unit, "targetTile")
-					local tid = tt ~= nil and nameToIdx[tostring(tt)] or nil
-					if tid then
-						local defendName = DSHState.defendGoal[unit]
-						local portName = DSHState.embarkGoal[unit]
-						if defendName then
-							local did = nameToIdx[defendName]
-							if tid == did then
-								keepMove = true
-							elseif defendDist then
-								local dCur, dTgt = defendDist[i], defendDist[tid]
-								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
-							end
-						elseif portName then
-							local pid = nameToIdx[portName]
-							if tid == pid then
-								keepMove = true
-							elseif portDist then
-								local dCur, dTgt = portDist[i], portDist[tid]
-								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
-							end
-						elseif not atWar and DSHState.guardFrontCache.unitStage[unit] and stageDist then
-							local dCur, dTgt = stageDist[i], stageDist[tid]
-							local fTgt = stageFree and stageFree[tid] or nil
-							if (stagePostSet and stagePostSet[tid]) or fTgt ~= nil or (dTgt ~= nil and (dCur == nil or dTgt < dCur)) then keepMove = true end
-						elseif not atWar and DSHState.guardGoal[unit] then
-							local goal = DSHState.guardGoal[unit]
-							local gs = DSHState.guardFrontCache.tileSets[goal]
-							local gf = DSHState.guardFrontCache.groupFields[goal]
-							local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
-							if gs and gs[tid] then keepMove = true
-							elseif gfree and gfree[tid] ~= nil then keepMove = true
-							elseif gf then
-								local dCur, dTgt = gf[i], gf[tid]
-								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
-							end
-						elseif atWar and DSHState.unitReserve[unit] and DSHState.guardGoal[unit] then
-							local goal = DSHState.guardGoal[unit]
-							local gs = DSHState.guardFrontCache.tileSets[goal]
-							local gf = DSHState.guardFrontCache.groupFields[goal]
-							local gfree = DSHState.guardFrontCache.groupFreeFields and DSHState.guardFrontCache.groupFreeFields[goal]
-							if gs and gs[tid] then keepMove = true
-							elseif gfree and gfree[tid] ~= nil then keepMove = true
-							elseif gf then
-								local dCur, dTgt = gf[i], gf[tid]
-								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
-							end
-						elseif squadTarget[unit] and squadTargets[squadTarget[unit]] then
-							local se = squadTargets[squadTarget[unit]]
-							if tid == squadTarget[unit] then keepMove = true
-							else
-								local fD = se.freeDist or se.dist
-								local dCur, dTgt = fD[i], fD[tid]
-								if dTgt ~= nil and (dCur == nil or dTgt < dCur) then keepMove = true end
-							end
-						elseif enemyLand[tid] then
-							keepMove = true
-						else
-							local myEnemy = DSHState.unitWarTarget[unit]
-							local field = myEnemy and (enemyCapitalFields[myEnemy] or enemyFields[myEnemy]) or nil
-							local fD = field and field.freeDist or freeDist
-							local dCur, dTgt = fD[i], fD[tid]
-							if dTgt ~= nil and (dCur == nil or dTgt < dCur) then
-								keepMove = true
-							elseif field and field.dist then
-								local gCur, gTgt = field.dist[i], field.dist[tid]
-								if gTgt ~= nil and (gCur == nil or gTgt < gCur) then keepMove = true end
-							end
-						end
-					end
-				end
-				local shouldSend = target ~= nil and not keepMove
-				if not readyUnit and target == DSHState.lastOrderTarget[tile] then shouldSend = false end
-
-				if shouldSend then
-					local _, fmt = sendMoveOrder(tile, tileOf[target])
-					if readyUnit then
-						DSHState.lastUnitOrder[unit] = clock
-						DSHState.pendingUnit[unit] = { model = readyUnit, target = target, fmt = fmt }
-					else
-						DSHState.lastTileOrder[tile] = clock
-						DSHState.lastOrderTarget[tile] = target
-					end
-					actions += 1
-					DSHUtil.markAction()
-				end
-				if shouldSend and target ~= nil then
-					claimed[target] = (claimed[target] or 0) + 1
-				elseif ownClaim then
-					claimed[ownClaim] = (claimed[ownClaim] or 0) + 1
-				end
-			end
+		for _, c in ipairs(cand) do
+			if picked >= wantStage then break end
+			DSHState.guardFrontCache.unitStage[c.model] = true
+			picked += 1
 		end
 	end
 end
@@ -6962,6 +6303,7 @@ local function buildGUI()
 		{ "Auto Hunt Fleets", "AutoHuntFleets" },
 		{ "Auto Save Research", "AutoSaveResearch" },
 		{ "Auto Squads", "AutoSquads" },
+		{ "Anti AFK", "AntiAFK" },
 	}
 	local toggleRows = math.ceil(#toggleDefs / gridCols)
 	toggleGrid.Size = UDim2.new(1, 0, 0, toggleRows * toggleH + (toggleRows - 1) * 8)
@@ -7507,6 +6849,57 @@ function DeepSeekShowError(message)
 	end)
 end
 
+-- ============================================================================
+-- Anti-AFK: keeps Roblox from disconnecting an idle client (20-minute kick).
+-- Sends an off-screen virtual click through VirtualUser (the trick popular
+-- anti-AFK scripts use) both on the Idled event and as a 60-second heartbeat.
+-- ============================================================================
+local AntiAFK = { count = 0, last = 0, mode = "" }
+
+local function antiAFKClick()
+	if Config.AntiAFK == false then return end
+	local ok = pcall(function()
+		local vu = game:GetService("VirtualUser")
+		vu:CaptureController()
+		vu:ClickButton1(Vector2.new(1048575, 1048575))
+	end)
+	if ok then
+		AntiAFK.mode = "vu"
+	else
+		local ok2 = pcall(function()
+			local vu = game:GetService("VirtualUser")
+			local cam = Workspace.CurrentCamera
+			vu:Button2Down(Vector2.new(0, 0), cam and cam.CFrame or CFrame.new())
+			task.wait(0.1)
+			vu:Button2Up(Vector2.new(0, 0), cam and cam.CFrame or CFrame.new())
+		end)
+		AntiAFK.mode = ok2 and "btn" or "fail"
+		if not ok2 then return end
+	end
+	AntiAFK.count += 1
+	AntiAFK.last = os.clock()
+	BotStatus.afk = tostring(AntiAFK.count) .. "/" .. AntiAFK.mode
+end
+
+local function setupAntiAFK()
+	if AntiAFK.started then return end
+	AntiAFK.started = true
+	pcall(function()
+		LocalPlayer.Idled:Connect(function()
+			for _ = 1, 3 do
+				antiAFKClick()
+				task.wait(0.2)
+			end
+		end)
+	end)
+	task.spawn(function()
+		while isCurrentGeneration() do
+			if Config.AntiAFK ~= false and os.clock() - AntiAFK.last >= 60 then antiAFKClick() end
+			task.wait(2)
+		end
+	end)
+end
+
 local function main()
 	pcall(DSHMap.refreshCountryMaps)
 	pcall(setupEventHandlers)
@@ -7519,6 +6912,11 @@ local function main()
 		DeepSeekHideBoot()
 	end
 	pcall(loadConfig)
+	pcall(setupAntiAFK)
+	if type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" and Config.TargetCountry ~= "Auto" then
+		if not DSHMap.countryByName[Config.TargetCountry] then Config.TargetCountry = "" end
+	end
+	if not getMyCountry() then Config.AutoCountry = true end
 	BotStatus.phase = "running"
 	DSHUtil.publishStatus()
 
@@ -7553,26 +6951,31 @@ local function main()
 			BotStatus.manpower = DSHUtil.getAttr(country, "manpower", 0)
 			BotStatus.divisions = DSHUtil.getAttr(country, "divisions", 0)
 			BotStatus.phase = "running"
+			BotStatus.note = ""
+			BotStatus.tech = ""
+			if type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" and Config.TargetCountry ~= "Auto" then
+				if not DSHMap.countryByName[Config.TargetCountry] or Config.TargetCountry == country.Name then Config.TargetCountry = "" end
+			end
 
 			if tick % 30 == 0 then DSHMap.refreshCountryMaps() end
 
-			if Config.AutoProduction then DSHUtil.safeCall("production", managerProduction, country) end
+			if Config.AutoProduction and DSHUtil.canCall("mgr_prod", 0.8) then DSHUtil.safeCall("production", managerProduction, country) end
 			if Config.AutoResearch then DSHUtil.safeCall("research", managerResearch, country) end
-			if Config.AutoStability then DSHUtil.safeCall("stability", managerStability, country) end
-			if Config.AutoGovernment then DSHUtil.safeCall("government", managerGovernment, country) end
-			if Config.AutoPolicies then DSHUtil.safeCall("policies", managerPolicies, country) end
-			if Config.AutoOperations then DSHUtil.safeCall("operations", managerOperations, country) end
-			if Config.AutoDiplomacy then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
-			if Config.AutoArmy then DSHUtil.safeCall("army", managerArmyTargets, country) end
-			if Config.AutoArmyGroups then
+			if Config.AutoStability and DSHUtil.canCall("mgr_stab", 1) then DSHUtil.safeCall("stability", managerStability, country) end
+			if Config.AutoGovernment and DSHUtil.canCall("mgr_gov", 1.5) then DSHUtil.safeCall("government", managerGovernment, country) end
+			if Config.AutoPolicies and DSHUtil.canCall("mgr_pol", 2) then DSHUtil.safeCall("policies", managerPolicies, country) end
+			if Config.AutoOperations and DSHUtil.canCall("mgr_ops", 2) then DSHUtil.safeCall("operations", managerOperations, country) end
+			if Config.AutoDiplomacy and DSHUtil.canCall("mgr_dip", 0.8) then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
+			if Config.AutoArmy and DSHUtil.canCall("mgr_army", 0.7) then DSHUtil.safeCall("army", managerArmyTargets, country) end
+			if Config.AutoArmyGroups and DSHUtil.canCall("mgr_groups", 1.0) then
 				DSHUtil.safeCall("armyGroups", setupArmyGroups, country)
 				DSHUtil.safeCall("assignTroops", assignTroopsToGroups, country)
 			end
-			if Config.AutoCities then DSHUtil.safeCall("cities", managerCities, country) end
-			if Config.AutoGenerals then DSHUtil.safeCall("generals", managerGenerals, country) end
-			if Config.AutoNavy then DSHUtil.safeCall("navy", managerNavy, country) end
+			if Config.AutoCities and DSHUtil.canCall("mgr_cities", 0.7) then DSHUtil.safeCall("cities", managerCities, country) end
+			if Config.AutoGenerals and DSHUtil.canCall("mgr_generals", 2.5) then DSHUtil.safeCall("generals", managerGenerals, country) end
+			if Config.AutoNavy and DSHUtil.canCall("mgr_navy", 1.5) then DSHUtil.safeCall("navy", managerNavy, country) end
 			if Config.AutoFleets and DSHUtil.canCall("mgr_fleets", 2) then DSHUtil.safeCall("fleets", managerFleets, country) end
-			if Config.AutoAirforce then DSHUtil.safeCall("airforce", managerAirforce, country) end
+			if Config.AutoAirforce and DSHUtil.canCall("mgr_air", 1.5) then DSHUtil.safeCall("airforce", managerAirforce, country) end
 			if Config.AutoTileProjects and DSHUtil.canCall("mgr_tileProjects", 4) then DSHUtil.safeCall("tileProjects", managerTileProjects, country) end
 			if Config.AutoStrikes and DSHUtil.canCall("mgr_strikes", 3) then DSHUtil.safeCall("strikes", managerStrikes, country) end
 			if Config.AutoMissiles and DSHUtil.canCall("mgr_missiles", 3) then DSHUtil.safeCall("missiles", managerMissiles, country) end
@@ -7583,7 +6986,7 @@ local function main()
 		end)
 		if not ok then DSHUtil.logError("main", err) end
 		DSHUtil.publishPerf(os.clock() - tickStart)
-		task.wait(1)
+		task.wait(0.4)
 	end
 end
 
