@@ -59,6 +59,10 @@
         anti-AFK keeps the client connected while the bot plays alone
         (off-screen VirtualUser click on Idled and every 60 seconds, toggle
         "Anti AFK" in the Auto tab, status shows afk=<count>).
+  v5.1: divisions stay put unless they are really needed — at war only the
+        divisions that fit the front march (one per front tile plus one
+        reserve), at peace only as many divisions stage as the target border
+        can hold; everyone else holds ground.
 --]]
 
 -- ============================================================================
@@ -2917,6 +2921,7 @@ local function managerArmyMovement(country)
 	local attackOptions = {}
 	local frontDist, frontQueue = {}, {}
 	local frontFree, frontFreeQueue = {}, {}
+	local frontTileCount = 0
 	if atWar then
 		for _, i in ipairs(landIdx) do
 			local opts = nil
@@ -2929,6 +2934,7 @@ local function managerArmyMovement(country)
 			if opts then
 				attackOptions[i] = opts
 				if passArr[i] then
+					frontTileCount += 1
 					frontDist[i] = 0
 					frontQueue[#frontQueue + 1] = i
 					if freeArr[i] then
@@ -3432,6 +3438,45 @@ local function managerArmyMovement(country)
 		return tostring(a.model.Name) < tostring(b.model.Name)
 	end)
 
+	-- March restraint: at war only the divisions that fit the front go there
+	-- (one per front tile plus one reserve); the rest of the army holds its
+	-- ground instead of marching across the map for no reason.
+	local marchSet = {}
+	if atWar then
+		local quota = math.min(#ownUnits, frontTileCount + 1)
+		local committed = 0
+		local cands = {}
+		for _, u in ipairs(ownUnits) do
+			if not DSHState.capitalGuard[u.model] and not DSHState.retreatGoal[u.model] and u.hp > ATTACK_MIN_HP then
+				local destId = nil
+				if not isReadyUnit(u.model) then
+					local cp = DSHUtil.getAttr(u.model, "currentPath")
+					if type(cp) == "string" then
+						local list = DSHUtil.jdec(cp, nil)
+						if type(list) == "table" and #list > 0 then destId = nameToIdx[tostring(list[#list])] end
+					elseif type(cp) == "table" and #cp > 0 then
+						destId = nameToIdx[tostring(cp[#cp])]
+					end
+					if not destId then
+						local tt = DSHUtil.getAttr(u.model, "targetTile")
+						if tt ~= nil then destId = nameToIdx[tostring(tt)] end
+					end
+				end
+				if attackOptions[u.id] ~= nil or DSHState.attackAssign[u.model] ~= nil or (destId and attackOptions[destId] ~= nil) then
+					committed += 1
+				else
+					cands[#cands + 1] = { u = u, d = frontDist[u.id] or 1e9 }
+				end
+			end
+		end
+		table.sort(cands, function(a, b)
+			if a.d ~= b.d then return a.d < b.d end
+			return tostring(a.u.model.Name) < tostring(b.u.model.Name)
+		end)
+		local extra = math.max(0, quota - committed)
+		for k = 1, math.min(extra, #cands) do marchSet[cands[k].u.model] = true end
+	end
+
 	local orderedTiles = {}
 	local actions = 0
 	local maxActions = 40
@@ -3517,8 +3562,8 @@ local function managerArmyMovement(country)
 				end
 			end
 
-			-- March to the nearest front.
-			if not path and not destId and atWar and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
+			-- March to the nearest front (only divisions selected by the quota).
+			if not path and not destId and atWar and marchSet[model] and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
 				local fd = frontFree[tileId]
 				local pd = frontDist[tileId]
 				if (fd ~= nil and fd > 0) or (fd == nil and pd ~= nil and pd > 0) then
@@ -3565,7 +3610,9 @@ local function managerArmyMovement(country)
 	-- 12. Peace staging selection: ~60% of the army closest to the target border.
 	if not atWar and stageSet then
 		local totalUnits = #ownUnits
-		local wantStage = math.clamp(math.ceil(totalUnits * 0.6), 1, totalUnits)
+		local stageCap = 0
+		for _ in pairs(stageSet) do stageCap += 1 end
+		local wantStage = math.clamp(math.min(math.ceil(totalUnits * 0.6), math.max(1, stageCap)), 1, totalUnits)
 		local cand = {}
 		for _, u in ipairs(ownUnits) do
 			if not DSHState.capitalGuard[u.model] and u.hp > ATTACK_MIN_HP then
