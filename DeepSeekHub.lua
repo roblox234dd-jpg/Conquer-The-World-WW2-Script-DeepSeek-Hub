@@ -3250,6 +3250,7 @@ local function managerArmyMovement(country)
 	end
 
 	local enemyFields = {}
+	local enemyCapitalFields = {}
 	local enemyList = {}
 	local primaryEnemy = nil
 
@@ -3347,7 +3348,6 @@ local function managerArmyMovement(country)
 		-- Main objective: enemy capital. Build a distance field to the capital
 		-- of every reachable enemy so divisions march straight there instead of
 		-- being re-routed to guard posts and random own tiles.
-		local enemyCapitalFields = {}
 		local enemyCapitalNames = {}
 		for _, name in ipairs(enemyList) do
 			local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
@@ -3393,10 +3393,11 @@ local function managerArmyMovement(country)
 			ownBorder[name] = cnt
 		end
 		primaryEnemy = enemyList[1]
+		local explicitPrimary = false
 		if type(Config.TargetCountry) == "string" and Config.TargetCountry ~= "" then
-			for _, name in ipairs(enemyList) do if name == Config.TargetCountry then primaryEnemy = name; break end end
+			for _, name in ipairs(enemyList) do if name == Config.TargetCountry then primaryEnemy = name; explicitPrimary = true; break end end
 		end
-		if #enemyList > 1 and primaryEnemy == enemyList[1] then
+		if #enemyList > 1 and not explicitPrimary then
 			local bestScore = math.huge
 			for _, name in ipairs(enemyList) do
 				local obj = (enemyObjs[name] and enemyObjs[name].Value) or DSHMap.countryByName[name]
