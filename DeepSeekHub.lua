@@ -981,6 +981,20 @@ local function countryPower(obj)
 		+ (DSHUtil.getAttr(obj, "tileCount", 0) or 0) / 10
 end
 
+local function armyPriority(country)
+	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
+	local factories = DSHUtil.getAttr(country, "factories", 0) or 0
+	local desired = math.max(8, math.floor(factories * 0.9 + 4))
+	if #enemyNames(country) > 0 then desired = math.max(desired, 12) end
+	local target = Config.TargetCountry
+	if type(target) == "string" and target ~= "" then
+		local obj = DSHMap.countryByName[target]
+		local td = obj and tonumber(DSHUtil.getAttr(obj, "divisions", 0)) or 0
+		if td > 0 then desired = math.max(desired, math.min(td + 6, 40)) end
+	end
+	return divisions < desired
+end
+
 local pickWarTarget, getPrepareTarget
 
 -- ============================================================================
@@ -1122,8 +1136,9 @@ local function budgetAdjustedWeights(country, weights)
 	-- Save up for the next big purchase: the cheapest eligible technology and,
 	-- while at war, our first warships. A higher daily profit target raises the
 	-- Consumer Goods share so the treasury actually fills up and research runs.
+	local needArmy = armyPriority(country)
 	local savingsNeed = 0
-	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechs then
+	if Config.AutoResearch and Config.AutoSaveResearch ~= false and getEligibleTechs and not needArmy then
 		local cheapest = nil
 		if DSHState.cheapestTechCache.country == country and (os.clock() - DSHState.cheapestTechCache.t) < 3 then
 			cheapest = DSHState.cheapestTechCache.price
@@ -1222,7 +1237,7 @@ local function budgetAdjustedWeights(country, weights)
 	for item, w in pairs(weights) do
 		if item ~= cg then othersSum += w end
 	end
-	if Config.ResearchFocus then
+	if Config.ResearchFocus and not needArmy then
 		local focusShare = 0.85
 		local focusAdjusted = {}
 		for item, w in pairs(weights) do
@@ -1412,6 +1427,7 @@ getEligibleTechs = function(country)
 end
 
 function getResearchWish(country, cap)
+	if armyPriority(country) then return 0 end
 	local list, _, freeSlots = getEligibleTechs(country)
 	if freeSlots <= 0 then return 0 end
 	local wish = math.huge
@@ -1444,7 +1460,8 @@ local function managerResearch(country)
 
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local reserve = Config.ResearchFocus and 0 or math.floor((100 - Config.ResearchShare) * 2)
-	local canBuyNow = DSHUtil.canCall("techBuy", Config.ResearchFocus and 0.1 or 0.3)
+	local needArmy = armyPriority(country)
+	local canBuyNow = (not needArmy) and DSHUtil.canCall("techBuy", Config.ResearchFocus and 0.1 or 0.3)
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
 		if not info.purchased and canBuyNow then
