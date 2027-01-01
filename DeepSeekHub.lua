@@ -63,6 +63,15 @@
         divisions that fit the front march (one per front tile plus one
         reserve), at peace only as many divisions stage as the target border
         can hold; everyone else holds ground.
+  v5.2: shared treasury — the daily profit is split into steady allowances
+        (research gets Research Share %, the rest goes to army, factories and
+        other purchases), so research, divisions, factories, defenses, ships
+        and planes all buy at the same time; the army goal uses the real tax
+        per Consumer Goods factory and a modest profit margin.
+  v5.3: no more back-and-forth marching — a division that is already on the
+        move is left alone while its destination is still a valid goal
+        (front tile, staging tile, attack target, retreat tile), and any
+        re-route of a moving division waits for a 3 second cooldown.
 --]]
 
 -- ============================================================================
@@ -1287,8 +1296,10 @@ local function budgetAdjustedWeights(country, weights)
 	end
 	local clock = os.clock()
 	local actualShare = DSHUtil.getAttr(cg, "factoriesValue", 0) or 0
+	local taxPerCg = TAX_PER_CG_FACTORY
+	if info.tax > 0 and actualShare > 0.01 then taxPerCg = info.tax / (factories * actualShare) end
 	if DSHState.budgetState.targetShare == nil or info.profit ~= DSHState.budgetState.lastProfit or (clock - DSHState.budgetState.lastAt) >= 15 then
-		local target = actualShare + (margin - info.profit) / (TAX_PER_CG_FACTORY * factories)
+		local target = actualShare + (margin - info.profit) / (taxPerCg * factories)
 		DSHState.budgetState.targetShare = math.clamp(target, 0.05, MAX_CG_SHARE)
 		DSHState.budgetState.lastProfit = info.profit
 		DSHState.budgetState.lastAt = clock
@@ -1320,10 +1331,75 @@ affordableDivisions = function(country)
 	end
 	local cg = country.ProductionItems and country.ProductionItems:FindFirstChild("Consumer Goods")
 	local cgFactories = cg and (DSHUtil.getAttr(cg, "factories", 0) or 0) or 0
-	local base = math.max(0, info.tax - cgFactories * TAX_PER_CG_FACTORY)
-	local maxTax = base + factories * MAX_CG_SHARE * TAX_PER_CG_FACTORY
-	local margin = math.max(200, Config.MoneyMargin or 400)
+	local cgShare = cg and (DSHUtil.getAttr(cg, "factoriesValue", 0) or 0) or 0
+	local taxPerCg = TAX_PER_CG_FACTORY
+	if info.tax > 0 and cgShare > 0.01 then taxPerCg = info.tax / (factories * cgShare) end
+	local base = math.max(0, info.tax - cgFactories * taxPerCg)
+	local maxTax = base + factories * MAX_CG_SHARE * taxPerCg
+	local margin = 200
 	return math.max(0, math.floor((maxTax - info.navy - margin) / upkeepPer))
+end
+
+-- Shared treasury: every category gets a steady allowance from the daily
+-- profit (research takes Research Share %, the rest is split between army,
+-- factories and the other purchases) so research, divisions, factories,
+-- defenses, ships and planes all buy at the same time instead of one of them
+-- draining the whole treasury.
+local SECONDS_PER_DAY = 3
+local ALLOWANCE_CAP = 200000
+DSHState.allowance = { t = nil, country = nil, research = 0, army = 0, factory = 0, other = 0 }
+
+local function allowanceShares()
+	local rShare = math.clamp((tonumber(Config.ResearchShare) or 50) / 100, 0.3, 0.7)
+	local aShare = math.clamp((tonumber(Config.ArmyBudgetShare) or 50) / 100, 0.05, 0.9)
+	local fShare = math.clamp((tonumber(Config.FactoryShare) or 50) / 100, 0.05, 0.9)
+	local rest = 1 - rShare
+	local restTotal = aShare + fShare + 0.5
+	return rShare, rest * (aShare / restTotal), rest * (fShare / restTotal), rest * (0.5 / restTotal)
+end
+
+local function allowanceTick(country)
+	local st = DSHState.allowance
+	local now = os.clock()
+	local rShare, aShare, fShare, oShare = allowanceShares()
+	if st.country ~= country then
+		st.country = country
+		st.t = now
+		local money0 = DSHUtil.getAttr(country, "money", 0) or 0
+		st.research = money0 * rShare
+		st.army = money0 * aShare
+		st.factory = money0 * fShare
+		st.other = money0 * oShare
+		return st
+	end
+	local dt = math.clamp(now - (st.t or now), 0, 1.5)
+	st.t = now
+	if dt <= 0 then return st end
+	local info = economyInfo(country)
+	local profit = (info and info.profit) or 0
+	local rate = math.max(0, profit) / SECONDS_PER_DAY
+	if rate > 0 then
+		st.research += rate * dt * rShare
+		st.army += rate * dt * aShare
+		st.factory += rate * dt * fShare
+		st.other += rate * dt * oShare
+		for _, key in ipairs({ "research", "army", "factory", "other" }) do
+			if st[key] > ALLOWANCE_CAP then st[key] = ALLOWANCE_CAP end
+		end
+	end
+	return st
+end
+
+local function canSpend(country, key, amount)
+	if type(amount) ~= "number" or amount <= 0 then return true end
+	local st = allowanceTick(country)
+	return (st[key] or 0) >= amount
+end
+
+local function markSpent(key, amount)
+	if type(amount) ~= "number" or amount <= 0 then return end
+	local st = DSHState.allowance
+	st[key] = math.max(0, (st[key] or 0) - amount)
 end
 
 local function managerProduction(country)
@@ -1373,10 +1449,9 @@ local function managerCities(country)
 	local factoryManpower = DSHUtil.getAttr(techs, "factoryManpowerPrice", 0) or 0
 	local defensePrice = DSHUtil.getAttr(techs, "cityDefensesPrice", 0) or 0
 	local defensePriceMult = DSHUtil.getAttr(techs, "cityDefensesPriceMultiplier", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local reserveCfg = tonumber(Config.ReserveMoney) or 25000
-	local factoryReserve = math.max(1500, math.floor(reserveCfg * 0.25))
-	local defenseReserve = math.max(800, math.floor(reserveCfg * 0.1))
+	local factoryReserve = math.clamp(math.floor(reserveCfg * 0.25), 1500, 8000)
+	local defenseReserve = math.clamp(math.floor(reserveCfg * 0.1), 800, 4000)
 	local enemies = enemyNames(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
@@ -1392,8 +1467,8 @@ local function managerCities(country)
 			if cost < bestCost then bestCity, bestCost = city, cost end
 		end
 	end
-	if bestCity and money >= bestCost + factoryReserve + wish and manpower >= factoryManpower + 500 and DSHUtil.canCall("factoryBuy", 1.2) then
-		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseFactory, bestCity); DSHUtil.markAction(); money -= bestCost; manpower -= factoryManpower
+	if bestCity and money >= bestCost + factoryReserve and manpower >= factoryManpower + 500 and DSHUtil.canCall("factoryBuy", 1.2) and canSpend(country, "factory", bestCost) then
+		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseFactory, bestCity); DSHUtil.markAction(); money -= bestCost; manpower -= factoryManpower; markSpent("factory", bestCost)
 	end
 
 	local bestDefCity, bestDefCost, bestDefScore = nil, math.huge, -math.huge
@@ -1419,8 +1494,8 @@ local function managerCities(country)
 			if score > bestDefScore then bestDefScore = score; bestDefCity = city; bestDefCost = cost end
 		end
 	end
-	if bestDefCity and money >= bestDefCost + defenseReserve + wish and DSHUtil.canCall("defenseBuy", 1.2) then
-		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseDefense, bestDefCity); DSHUtil.markAction()
+	if bestDefCity and money >= bestDefCost + defenseReserve and DSHUtil.canCall("defenseBuy", 1.2) and canSpend(country, "other", bestDefCost) then
+		DSHUtil.fire(DSHRemotes.CitiesRemotes.PurchaseDefense, bestDefCity); DSHUtil.markAction(); markSpent("other", bestDefCost)
 	end
 end
 
@@ -1553,12 +1628,13 @@ local function managerResearch(country)
 	local boughtName, startedName = nil, nil
 	for _, info in ipairs(ordered) do
 		if freeSlots <= 0 then break end
-		if not info.purchased and canBuyNow and money >= info.price then
+		if not info.purchased and canBuyNow and money >= info.price and canSpend(country, "research", info.price) then
 			if techGuardOk("buy_" .. info.name, 1.0) then
 				local ok = DSHUtil.invoke(DSHRemotes.ResearchRemotes.TryPurchaseTech, info.tech)
 				if ok == true then
 					info.purchased = true
 					money -= info.price
+					markSpent("research", info.price)
 					boughtName = info.name
 					DSHUtil.markAction()
 				end
@@ -1825,7 +1901,6 @@ local function managerOperations(country)
 	if stabilityDanger(country) then return end
 	local pp = DSHUtil.getAttr(country, "politicalPower", 0) or 0
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local targets = {}
 	for _, name in ipairs(enemies) do
@@ -1847,19 +1922,19 @@ local function managerOperations(country)
 	for _, target in ipairs(targets) do
 		if DSHModules.StabilityCommon.GetOperationBlockReason then
 			local ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "Propaganda")
-			if ok and reason == nil and pp >= 40 + 15 and money >= 20000 + 30000 + wish and DSHUtil.canCall("op_prop_" .. target.Name, 25) then
+			if ok and reason == nil and pp >= 40 + 15 and money >= 20000 + 30000 and canSpend(country, "other", 20000) and DSHUtil.canCall("op_prop_" .. target.Name, 25) then
 				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "Propaganda")
-				if r then pp -= 40; money -= 20000; DSHUtil.markAction() end
+				if r then pp -= 40; money -= 20000; markSpent("other", 20000); DSHUtil.markAction() end
 			end
 			ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "FundParty")
-			if ok and reason == nil and pp >= 30 + 15 and money >= 15000 + 30000 + wish and DSHUtil.canCall("op_fund_" .. target.Name, 30) then
+			if ok and reason == nil and pp >= 30 + 15 and money >= 15000 + 30000 and canSpend(country, "other", 15000) and DSHUtil.canCall("op_fund_" .. target.Name, 30) then
 				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "FundParty")
-				if r then pp -= 30; money -= 15000; DSHUtil.markAction() end
+				if r then pp -= 30; money -= 15000; markSpent("other", 15000); DSHUtil.markAction() end
 			end
 			ok, reason = pcall(DSHModules.StabilityCommon.GetOperationBlockReason, country, target, "Coup")
-			if ok and reason == nil and pp >= 150 + 15 and money >= 100000 + 30000 + wish and DSHUtil.canCall("op_coup_" .. target.Name, 40) then
+			if ok and reason == nil and pp >= 150 + 15 and money >= 100000 + 30000 and canSpend(country, "other", 100000) and DSHUtil.canCall("op_coup_" .. target.Name, 40) then
 				local r = DSHUtil.invoke(DSHRemotes.DiplomacyRemotes.TryStartOperation, target, "Coup")
-				if r then pp -= 150; money -= 100000; DSHUtil.markAction() end
+				if r then pp -= 150; money -= 100000; markSpent("other", 100000); DSHUtil.markAction() end
 			end
 		end
 	end
@@ -2426,14 +2501,13 @@ local function managerArmyTargets(country)
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
 	local manpower = DSHUtil.getAttr(country, "manpower", 0) or 0
 	local divisions = DSHUtil.getAttr(country, "divisions", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local ratio = {
 		Infantry = (Config.RatioInfantry or 50) / 100,
 		Tanks = (Config.RatioTanks or 30) / 100,
 		AntiTank = (Config.RatioAntiTank or 20) / 100,
 	}
 	local totalRatio = 0
-	for _, r in pairs(ratio) do totalRatio += r end
+	for name, _ in pairs(classes) do totalRatio += ratio[name] or 0 end
 	if totalRatio <= 0 then totalRatio = 1; ratio.Infantry = 1 end
 	local canAffordManpower = manpower >= 8000
 	local order = {}
@@ -2455,10 +2529,10 @@ local function managerArmyTargets(country)
 		local maximum = math.max(currentTarget, info.count)
 		local cost = (1 + (info.costIncrease - 1) * maximum) * info.baseCost
 		local readyToRaise = info.count >= currentTarget - 1
-		if currentTarget < desired and readyToRaise and canAffordManpower and money >= cost + wish + 2500 then
+		if currentTarget < desired and readyToRaise and canAffordManpower and money >= cost + 2500 and canSpend(country, "army", cost) then
 			if DSHUtil.canCall("armyTarget_" .. entry.name, 1.5) then
 				local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryIncreaseTarget, info.obj)
-				if ok and result then money -= cost; raised += 1; DSHUtil.markAction() end
+				if ok and result then money -= cost; markSpent("army", cost); raised += 1; DSHUtil.markAction() end
 			end
 		elseif currentTarget > desired + 3 and info.count < currentTarget then
 			if DSHUtil.canCall("armyReduce_" .. entry.name, 15) then DSHUtil.fire(DSHRemotes.ArmyRemotes.DescreaseTarget, info.obj) end
@@ -2468,9 +2542,9 @@ local function managerArmyTargets(country)
 		local bonusBase = DSHUtil.getAttr(army, "bonusBasePrice", 4000) or 4000
 		local bonusCoef = DSHUtil.getAttr(army, "bonusCoef", 0.4) or 0.4
 		local price = (1 + (divisions + manpower / 10000) * bonusCoef) * bonusBase
-		if money >= price + 6000 + wish and DSHUtil.canCall("buyManpower", 4) then
+		if money >= price + 6000 and canSpend(country, "army", price) and DSHUtil.canCall("buyManpower", 4) then
 			local ok, result = DSHUtil.invoke(DSHRemotes.ArmyRemotes.TryBuyManpower)
-			if ok and result then DSHUtil.markAction() end
+			if ok and result then markSpent("army", price); DSHUtil.markAction() end
 		end
 	end
 end
@@ -2886,7 +2960,7 @@ local function managerArmyMovement(country)
 		if wantCap > 0 then
 			local atCap = {}
 			for _, u in ipairs(ownUnits) do
-				if u.id == capitalId and u.hp > ATTACK_MIN_HP then atCap[#atCap + 1] = u end
+				if u.id == capitalId and u.hp > ATTACK_MIN_HP and not DSHState.retreatGoal[u.model] then atCap[#atCap + 1] = u end
 			end
 			local picked = 0
 			for _, u in ipairs(atCap) do
@@ -2898,7 +2972,7 @@ local function managerArmyMovement(country)
 				local capPos = tileOf[capitalId].Position
 				local bestU, bestD = nil, math.huge
 				for _, u in ipairs(ownUnits) do
-					if not DSHState.capitalGuard[u.model] and u.hp > ATTACK_MIN_HP and u.state ~= "Attacking" and u.state ~= "Defending" then
+					if not DSHState.capitalGuard[u.model] and not DSHState.retreatGoal[u.model] and u.hp > ATTACK_MIN_HP and u.state ~= "Attacking" and u.state ~= "Defending" then
 						local d = (u.tile.Position - capPos).Magnitude
 						if d < bestD and d <= 260 then bestU, bestD = u, d end
 					end
@@ -3492,6 +3566,20 @@ local function managerArmyMovement(country)
 			local ttName = DSHUtil.getAttr(model, "targetTile")
 			local ttId = ttName ~= nil and nameToIdx[tostring(ttName)] or nil
 			local path, destId, blockFinal = nil, nil, true
+			-- Final destination of a division that is already on the move. Such a
+			-- division is left alone while its destination is still a valid goal:
+			-- re-routing it every tick made divisions walk back and forth in place.
+			local curDestId = nil
+			if moving then
+				local cp = DSHUtil.getAttr(model, "currentPath")
+				if type(cp) == "string" then
+					local list = DSHUtil.jdec(cp, nil)
+					if type(list) == "table" and #list > 0 then curDestId = nameToIdx[tostring(list[#list])] end
+				elseif type(cp) == "table" and #cp > 0 then
+					curDestId = nameToIdx[tostring(cp[#cp])]
+				end
+				if not curDestId and ttId then curDestId = ttId end
+			end
 
 			-- Retreat (heal) when badly wounded and not in active combat.
 			local rgoal = DSHState.retreatGoal[model]
@@ -3511,7 +3599,7 @@ local function managerArmyMovement(country)
 			if rgoal and hp < 75 then
 				if tileId == rgoal then
 					DSHState.retreatGoal[model] = nil
-				else
+				elseif not (moving and curDestId == rgoal) then
 					local field = getGoalField(rgoal)
 					path = buildGradientPath(tileId, field.freeDist, field.dist, rgoal, claimed, true, ttId)
 					destId = rgoal
@@ -3519,8 +3607,8 @@ local function managerArmyMovement(country)
 			end
 
 			-- Capital guard.
-			if not path and not destId and DSHState.capitalGuard[model] and capitalId then
-				if tileId ~= capitalId then
+			if not path and not destId and DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] and capitalId then
+				if tileId ~= capitalId and not (moving and curDestId == capitalId) then
 					local field = getGoalField(capitalId)
 					path = buildGradientPath(tileId, field.freeDist, field.dist, capitalId, claimed, true, ttId)
 					destId = capitalId
@@ -3528,20 +3616,24 @@ local function managerArmyMovement(country)
 			end
 
 			-- Assigned attack target.
-			if not path and not destId and atWar and DSHState.attackAssign[model] then
+			if not path and not destId and atWar and DSHState.attackAssign[model] and not DSHState.retreatGoal[model] then
 				local tid = DSHState.attackAssign[model]
 				if enemyModelOn[tid] then
-					local field = getTargetField(tid)
-					path = buildGradientPath(tileId, field.freeDist, field.dist, tid, claimed, false, ttId)
-					destId = tid
-					blockFinal = false
+					local holding = moving and (curDestId == tid or (adjacent(tileId, tid) and u.state == "Attacking"))
+					if not holding then
+						local field = getTargetField(tid)
+						path = buildGradientPath(tileId, field.freeDist, field.dist, tid, claimed, false, ttId)
+						destId = tid
+						blockFinal = false
+					end
 				else
 					DSHState.attackAssign[model] = nil
 				end
 			end
 
 			-- Capture an undefended enemy tile next to us.
-			if not path and not destId and atWar and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
+			local capturing = moving and curDestId ~= nil and enemyLand[curDestId] and not enemyModelOn[curDestId]
+			if not path and not destId and atWar and not capturing and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
 				local opts = attackOptions[tileId]
 				if opts then
 					local best, bestScore = nil, -math.huge
@@ -3563,7 +3655,8 @@ local function managerArmyMovement(country)
 			end
 
 			-- March to the nearest front (only divisions selected by the quota).
-			if not path and not destId and atWar and marchSet[model] and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
+			local marching = moving and curDestId ~= nil and (attackOptions[curDestId] ~= nil or (frontDist[curDestId] ~= nil and frontDist[curDestId] <= 2))
+			if not path and not destId and atWar and not marching and marchSet[model] and not DSHState.capitalGuard[model] and not DSHState.retreatGoal[model] then
 				local fd = frontFree[tileId]
 				local pd = frontDist[tileId]
 				if (fd ~= nil and fd > 0) or (fd == nil and pd ~= nil and pd > 0) then
@@ -3573,7 +3666,8 @@ local function managerArmyMovement(country)
 			end
 
 			-- Peace staging on the war target border.
-			if not path and not destId and not atWar and stageSet and DSHState.guardFrontCache.unitStage[model] then
+			local staging = moving and curDestId ~= nil and stageSet ~= nil and stageSet[curDestId] == true
+			if not path and not destId and not atWar and not staging and stageSet and DSHState.guardFrontCache.unitStage[model] then
 				if not stageSet[tileId] then
 					local sd = stageFree[tileId]
 					local sp = stagePass[tileId]
@@ -3589,7 +3683,8 @@ local function managerArmyMovement(country)
 				local alreadyGoing = moving and ttName ~= nil and tostring(ttName) == nextName
 				if not alreadyGoing then
 					local last = DSHState.lastTileOrder[tileId]
-					if not last or (clock - last) >= ORDER_TILE_COOLDOWN then
+					local cooldown = moving and 3.0 or ORDER_TILE_COOLDOWN
+					if not last or (clock - last) >= cooldown then
 						local ok = DSHUtil.fire(DSHRemotes.PlayerRemotes.MoveTroop, path)
 						if ok then
 							DSHState.lastTileOrder[tileId] = clock
@@ -3680,7 +3775,6 @@ local function managerNavy(country)
 	local techs = DSHUtil.getChild(country, "Techs")
 	if not navy or not cities or not techs then return end
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local ports = {}
 	for _, city in ipairs(cities:GetChildren()) do
 		if DSHUtil.getAttr(city, "isPort") == true and city:FindFirstChild("Port") then ports[#ports + 1] = city end
@@ -3713,9 +3807,9 @@ local function managerNavy(country)
 		local level = port and (DSHUtil.getAttr(port, "level", 0) or 0) or 99
 		if level < maxShipyard then
 			local cost = (1 + shipyardMult * level) * shipyardPrice
-			if money >= cost + 15000 + wish and DSHUtil.canCall("shipyardUpgrade_" .. city.Name, 8) then
+			if money >= cost + 15000 and canSpend(country, "other", cost) and DSHUtil.canCall("shipyardUpgrade_" .. city.Name, 8) then
 				local ok = DSHUtil.invoke(DSHRemotes.EconomyRemotes.TryUpgradeShipyard, city)
-				if ok then DSHUtil.markAction() end
+				if ok then markSpent("other", cost); DSHUtil.markAction() end
 			end
 		end
 	end
@@ -3740,17 +3834,15 @@ local function managerNavy(country)
 					local ok, p = pcall(DSHModules.NavyCommon.GetShipPrice, tech, navy)
 					if ok and type(p) == "number" then price = p end
 				end
-				local shipWish = getResearchWish(country, 250000)
-				if role == "Transport" then shipWish = math.min(shipWish, 6000) end
-				local reserve = math.max(role == "Transport" and 3000 or 4000, Config.ReserveMoney * (role == "Transport" and 0.15 or 0.2)) + shipWish
-				if money >= price + reserve then
+				local reserve = math.max(role == "Transport" and 3000 or 4000, math.min(Config.ReserveMoney * (role == "Transport" and 0.15 or 0.2), 12000))
+				if money >= price + reserve and canSpend(country, "other", price) then
 					if DSHUtil.canCall("shipBuy", 3) then
 						for _, city in ipairs(ports) do
 							local cport = city:FindFirstChild("Port")
 							local buildQueue = cport and cport:FindFirstChild("BuildQueue")
 							if buildQueue and #buildQueue:GetChildren() < 2 then
 								local ok = DSHUtil.invoke(DSHRemotes.EconomyRemotes.TryPurchaseShip, city.Name, shipType)
-								if ok then DSHUtil.markAction(); break end
+								if ok then DSHUtil.markAction(); markSpent("other", price); break end
 							end
 						end
 					end
@@ -3803,11 +3895,12 @@ local function managerNavy(country)
 							local nextType, cost = DSHModules.NavyCommon.GetShipUpgrade(st, country)
 							local nextTech = nextType and techs:FindFirstChild(nextType)
 							if nextType and type(cost) == "number" and cost > 0 and nextTech and DSHUtil.getAttr(nextTech, "progress", 0) == 1 then
-								local reserve = math.max(3000, Config.ReserveMoney * 0.15) + math.min(getResearchWish(country, 250000), 6000)
-								if money >= cost + reserve then
+								local reserve = math.max(3000, math.min(Config.ReserveMoney * 0.15, 10000))
+								if money >= cost + reserve and canSpend(country, "other", cost) then
 									local ok = DSHUtil.invoke(DSHRemotes.PortRemotes.UpgradeShips, city, { ship })
 									if ok then
 										DSHUtil.markAction()
+										markSpent("other", cost)
 										money -= cost
 										upgradedShip = true
 										break
@@ -4145,7 +4238,6 @@ local function managerAirforce(country)
 	if not cities or not techs then return end
 	local airforce = DSHUtil.getChild(country, "Airforce")
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local baseCost = (airforce and DSHUtil.getAttr(airforce, "airfieldBaseUpgradeCost", 15000)) or 15000
 	local perLevel = (airforce and DSHUtil.getAttr(airforce, "airfieldUpgradeCostPerLvl", 1000)) or 1000
 	local maxLvl = (airforce and DSHUtil.getAttr(airforce, "airfieldUpgradeLimit", DSHUtil.getAttr(airforce, "airfieldMaxLvl", 4))) or 4
@@ -4232,8 +4324,8 @@ local function managerAirforce(country)
 	end
 	if #airfields == 0 then
 		-- No airfield yet: construct the first one in our capital.
-		if bestCity and money >= buildCost + 15000 + wish and DSHUtil.canCall("airfieldBuild", 20) then
-			if tryBuildAirfield(bestCity.city) then DSHUtil.markAction() end
+		if bestCity and money >= buildCost + 15000 and canSpend(country, "other", buildCost) and DSHUtil.canCall("airfieldBuild", 20) then
+			if tryBuildAirfield(bestCity.city) then DSHUtil.markAction(); markSpent("other", buildCost) end
 		end
 		return
 	end
@@ -4246,7 +4338,7 @@ local function managerAirforce(country)
 		for _, entry in ipairs(airfields) do
 			if entry.tile and nearestTargetDist(entry.tile) <= maxReach then hasForward = true; break end
 		end
-		if not hasForward and money >= buildCost + 12000 + wish and DSHUtil.canCall("airfieldBuildForward", 20) then
+		if not hasForward and money >= buildCost + 12000 and canSpend(country, "other", buildCost) and DSHUtil.canCall("airfieldBuildForward", 20) then
 			local bestCityNear, bestDist = nil, math.huge
 			for _, city in ipairs(cities:GetChildren()) do
 				if not city:FindFirstChild("Airfield") then
@@ -4256,7 +4348,7 @@ local function managerAirforce(country)
 					if d < bestDist then bestDist = d; bestCityNear = city end
 				end
 			end
-			if bestCityNear and tryBuildAirfield(bestCityNear) then DSHUtil.markAction() end
+			if bestCityNear and tryBuildAirfield(bestCityNear) then DSHUtil.markAction(); markSpent("other", buildCost) end
 		end
 	end
 	for _, entry in ipairs(airfields) do
@@ -4294,8 +4386,8 @@ local function managerAirforce(country)
 	local level = DSHUtil.getAttr(upgradeEntry.airfield, "level", 1) or 1
 	if level < maxLvl then
 		local cost = baseCost + level * perLevel
-		if money >= cost + 10000 + wish and DSHUtil.canCall("airfieldUpgrade", 8) then
-			DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryUpgradeAirfield, upgradeEntry.city); DSHUtil.markAction()
+		if money >= cost + 10000 and canSpend(country, "other", cost) and DSHUtil.canCall("airfieldUpgrade", 8) then
+			DSHUtil.invoke(DSHRemotes.PlanesRemotes.TryUpgradeAirfield, upgradeEntry.city); DSHUtil.markAction(); markSpent("other", cost)
 		end
 	end
 	local items = DSHUtil.getChild(country, "ProductionItems")
@@ -4503,7 +4595,6 @@ local function managerTileProjects(country)
 	if typeof(myColor) ~= "Color3" then return end
 	local myColorHex = myColor:ToHex()
 	local money = DSHUtil.getAttr(country, "money", 0) or 0
-	local wish = getResearchWish(country, 250000)
 	local enemies = enemyNames(country)
 	local enemySet = {}
 	for _, name in ipairs(enemies) do enemySet[name] = true end
@@ -4523,7 +4614,7 @@ local function managerTileProjects(country)
 			if not isBorder and not coastal and not DSHMap.tileHasModel(tile) then interiorTiles[#interiorTiles + 1] = tile end
 		end
 	end
-	if isTechDone(country, "Industry II") and money >= 100000 + 25000 + wish and DSHUtil.canCall("experimentalFacility", 20) then
+	if isTechDone(country, "Industry II") and money >= 100000 + 25000 and canSpend(country, "other", 100000) and DSHUtil.canCall("experimentalFacility", 20) then
 		local hasFacility = (DSHUtil.getAttr(country, "experimentalFacilities", 0) or 0) > 0
 		if not hasFacility then
 			for _, tile in ipairs(cache.tiles) do
@@ -4536,7 +4627,7 @@ local function managerTileProjects(country)
 			for _, tile in ipairs(interiorTiles) do
 				local hasOther = DSHUtil.getAttr(tile, "fortLevel", 0) > 0 or DSHUtil.getAttr(tile, "hasMissileSilo") == true or DSHUtil.getAttr(tile, "hasCoastalBattery") == true
 				if not hasOther and not DSHUtil.getAttr(tile, "experimentalFacilityBuildStart") then
-					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseExperimentalFacility, tile); DSHUtil.markAction(); money -= 100000; break
+					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseExperimentalFacility, tile); DSHUtil.markAction(); markSpent("other", 100000); money -= 100000; break
 				end
 			end
 		end
@@ -4546,30 +4637,30 @@ local function managerTileProjects(country)
 		for _, tile in ipairs(borderTiles) do
 			local level = DSHUtil.getAttr(tile, "fortLevel", 0) or 0
 			local building = DSHUtil.getAttr(tile, "fortBuildStart") or DSHUtil.getAttr(tile, "fortBuildQueue")
-			if level < 3 and not building and money >= fortPrice * 2 + 8000 + wish then
-				if DSHUtil.canCall("fortTile_" .. tile.Name, 15) then DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseFort, tile); DSHUtil.markAction(); break end
+			if level < 3 and not building and money >= fortPrice * 2 + 8000 and canSpend(country, "other", fortPrice) then
+				if DSHUtil.canCall("fortTile_" .. tile.Name, 15) then DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseFort, tile); DSHUtil.markAction(); markSpent("other", fortPrice); break end
 			end
 		end
 	end
-	if isTechDone(country, "Coastal Defences") and money >= 30000 + 15000 + wish and DSHUtil.canCall("coastalBattery", 12) then
+	if isTechDone(country, "Coastal Defences") and money >= 30000 + 15000 and canSpend(country, "other", 30000) and DSHUtil.canCall("coastalBattery", 12) then
 		for _, tile in ipairs(coastalTiles) do
 			if DSHUtil.getAttr(tile, "hasCoastalBattery") ~= true and not DSHUtil.getAttr(tile, "coastalBatteryBuildStart") then
-				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseCoastalBattery, tile); DSHUtil.markAction(); break
+				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseCoastalBattery, tile); DSHUtil.markAction(); markSpent("other", 30000); break
 			end
 		end
 	end
-	if isTechDone(country, "Ballistic Missiles I") and money >= 60000 + 25000 + wish and DSHUtil.canCall("missileSilo", 12) then
+	if isTechDone(country, "Ballistic Missiles I") and money >= 60000 + 25000 and canSpend(country, "other", 15000) and DSHUtil.canCall("missileSilo", 12) then
 		for _, tile in ipairs(interiorTiles) do
 			if DSHUtil.getAttr(tile, "hasMissileSilo") ~= true and not DSHUtil.getAttr(tile, "missileSiloBuildStart") then
-				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseMissileSilo, tile); DSHUtil.markAction(); money -= 15000; break
+				DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseMissileSilo, tile); DSHUtil.markAction(); markSpent("other", 15000); money -= 15000; break
 			end
 		end
 	end
-	if money >= 250000 + wish and DSHUtil.canCall("infrastructure", 25) then
+	if money >= 250000 and canSpend(country, "other", 250000) and DSHUtil.canCall("infrastructure", 25) then
 		if isTechDone(country, "Railways") then
 			for _, tile in ipairs(interiorTiles) do
 				if DSHUtil.getAttr(tile, "hasRailway") ~= true and not DSHUtil.getAttr(tile, "railwayDoneAt") then
-					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseRailway, tile); DSHUtil.markAction(); break
+					DSHUtil.fire(DSHRemotes.TileProjectRemotes.PurchaseRailway, tile); DSHUtil.markAction(); markSpent("other", 250000); break
 				end
 			end
 		end
