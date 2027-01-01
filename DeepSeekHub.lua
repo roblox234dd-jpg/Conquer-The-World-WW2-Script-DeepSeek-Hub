@@ -7540,27 +7540,26 @@ local function main()
 
 			if tick % 30 == 0 then DSHMap.refreshCountryMaps() end
 
-			local researchFocus = Config.ResearchFocus == true
 			if Config.AutoProduction then DSHUtil.safeCall("production", managerProduction, country) end
 			if Config.AutoResearch then DSHUtil.safeCall("research", managerResearch, country) end
 			if Config.AutoStability then DSHUtil.safeCall("stability", managerStability, country) end
 			if Config.AutoGovernment then DSHUtil.safeCall("government", managerGovernment, country) end
 			if Config.AutoPolicies then DSHUtil.safeCall("policies", managerPolicies, country) end
-			if Config.AutoOperations and not researchFocus then DSHUtil.safeCall("operations", managerOperations, country) end
+			if Config.AutoOperations then DSHUtil.safeCall("operations", managerOperations, country) end
 			if Config.AutoDiplomacy then DSHUtil.safeCall("diplomacy", managerDiplomacy, country) end
 			if Config.AutoArmy then DSHUtil.safeCall("army", managerArmyTargets, country) end
-			if Config.AutoArmyGroups and not researchFocus then
+			if Config.AutoArmyGroups then
 				DSHUtil.safeCall("armyGroups", setupArmyGroups, country)
 				DSHUtil.safeCall("assignTroops", assignTroopsToGroups, country)
 			end
-			if Config.AutoCities and not researchFocus then DSHUtil.safeCall("cities", managerCities, country) end
-			if Config.AutoGenerals and not researchFocus then DSHUtil.safeCall("generals", managerGenerals, country) end
-			if Config.AutoNavy and not researchFocus then DSHUtil.safeCall("navy", managerNavy, country) end
-			if Config.AutoFleets and not researchFocus and DSHUtil.canCall("mgr_fleets", 2) then DSHUtil.safeCall("fleets", managerFleets, country) end
-			if Config.AutoAirforce and not researchFocus then DSHUtil.safeCall("airforce", managerAirforce, country) end
-			if Config.AutoTileProjects and not researchFocus and DSHUtil.canCall("mgr_tileProjects", 4) then DSHUtil.safeCall("tileProjects", managerTileProjects, country) end
-			if Config.AutoStrikes and not researchFocus and DSHUtil.canCall("mgr_strikes", 3) then DSHUtil.safeCall("strikes", managerStrikes, country) end
-			if Config.AutoMissiles and not researchFocus and DSHUtil.canCall("mgr_missiles", 3) then DSHUtil.safeCall("missiles", managerMissiles, country) end
+			if Config.AutoCities then DSHUtil.safeCall("cities", managerCities, country) end
+			if Config.AutoGenerals then DSHUtil.safeCall("generals", managerGenerals, country) end
+			if Config.AutoNavy then DSHUtil.safeCall("navy", managerNavy, country) end
+			if Config.AutoFleets and DSHUtil.canCall("mgr_fleets", 2) then DSHUtil.safeCall("fleets", managerFleets, country) end
+			if Config.AutoAirforce then DSHUtil.safeCall("airforce", managerAirforce, country) end
+			if Config.AutoTileProjects and DSHUtil.canCall("mgr_tileProjects", 4) then DSHUtil.safeCall("tileProjects", managerTileProjects, country) end
+			if Config.AutoStrikes and DSHUtil.canCall("mgr_strikes", 3) then DSHUtil.safeCall("strikes", managerStrikes, country) end
+			if Config.AutoMissiles and DSHUtil.canCall("mgr_missiles", 3) then DSHUtil.safeCall("missiles", managerMissiles, country) end
 
 			DSHUtil.safeCall("armyMovement", managerArmyMovement, country)
 
